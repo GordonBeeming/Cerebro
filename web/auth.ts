@@ -54,7 +54,14 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
   try {
     value = await token();
   } catch (error) {
-    if (client) return new Response(null, { status: 401 });
+    const code = (error as { error?: string } | null)?.error;
+    if (
+      client &&
+      (code === "login_required" ||
+        code === "consent_required" ||
+        code === "interaction_required")
+    )
+      return new Response(null, { status: 401 });
     throw error;
   }
   if (value) headers.set("Authorization", "Bearer " + value);

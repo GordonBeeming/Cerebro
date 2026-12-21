@@ -1,0 +1,13 @@
+**
+!Cerebro.csproj
+!Program.cs
+!ReportingKeys.cs
+!Store.cs
+!Persistence/
+!Persistence/**
+!web/
+!web/**
+!package.json
+!package-lock.json
+!tsconfig.json
+!Dockerfile
