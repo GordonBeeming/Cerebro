@@ -1,0 +1,10 @@
+bin/
+obj/
+wwwroot/
+node_modules/
+*.db*
+.env*
+.DS_Store
+*.pfx
+*.pem
+*.key
