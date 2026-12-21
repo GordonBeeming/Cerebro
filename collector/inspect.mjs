@@ -13,6 +13,10 @@ import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 
 const validThread = (id) => typeof id === "string" && /^[a-z0-9-]+$/i.test(id);
+// Some Codex hooks carry the root session ID but point at a subagent rollout.
+// Discover the child separately and never replace the parent's usage source.
+const rolloutId = (path) =>
+  path?.match(/-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i)?.[1];
 const codexFolder = (home) => join(home, ".codex/sessions");
 
 export const tokenCount = (value) =>
@@ -142,6 +146,10 @@ export function inspect(data, state, home = homedir()) {
     state.retryAfter = Date.now() + 30000;
   }
   let file = agent === "Grok" ? state.found : data.transcript;
+  if (agent === "Codex" && file) {
+    const id = rolloutId(file);
+    if (id && id !== session) file = undefined;
+  }
   if (!file && agent === "Codex" && /^[a-z0-9-]+$/i.test(session)) {
     const base = join(home, folder);
     if (

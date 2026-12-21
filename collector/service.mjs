@@ -269,9 +269,19 @@ async function startDelivery() {
         bindWorkspace(db, sinkName, await response.json());
         console.log("Registered Local collector with Cerebro");
         break;
-      } catch {
+      } catch (error) {
+        if (
+          error.message === "Outbox belongs to another account" ||
+          error.message === "Expected a Local reporting key"
+        ) {
+          console.error(
+            error.message +
+              ". Delivery stopped. Correct the key or queue and restart the collector.",
+          );
+          return;
+        }
         console.warn(
-          "Collector registration pending. Check connectivity, Local key and queue ownership.",
+          "Collector registration pending. Check connectivity and the Local key.",
         );
         await wait(30000);
       }

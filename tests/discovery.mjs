@@ -87,6 +87,22 @@ test("Codex discovers only linked rollouts and reports their own usage and lifec
   );
   assert.equal(registered.parentId, parent);
   assert.equal(registered.model, "gpt-test");
+
+  writeFileSync(
+    rollout(parent),
+    meta(parent, undefined) + tokenCount(7100, 100, 6000, 10),
+  );
+  const parentState = {};
+  for (const transcript of [rollout(child), rollout(parent), rollout(child)]) {
+    const report = inspect(
+      { agent: "Codex", session: parent, transcript, path: home },
+      parentState,
+      home,
+    );
+    assert.equal(report.tokens, 7100);
+    assert.equal(report.cacheReadTokens, 6000);
+    assert.equal(report.parentId, undefined);
+  }
 });
 
 test("Claude uses the first valid timestamp made by the registered session", (t) => {

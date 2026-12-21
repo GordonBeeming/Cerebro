@@ -9,14 +9,9 @@ param auth0Domain string
 param auth0Audience string
 @minLength(1)
 param auth0ClientId string
-@minLength(1)
-param auth0OwnerSubject string
 @secure()
 @minLength(32)
 param tunnelToken string
-@secure()
-@minLength(32)
-param ingestionKey string
 
 var n = names(resourceGroup().id)
 resource registry 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
@@ -36,12 +31,6 @@ resource sql 'Microsoft.Sql/servers@2023-08-01' existing = {
 }
 resource signalR 'Microsoft.SignalRService/signalR@2024-03-01' existing = {
   name: n.signalR
-}
-
-resource ingestion 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: vault
-  name: 'ingestion-key'
-  properties: { value: ingestionKey }
 }
 
 resource tunnel 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
@@ -79,13 +68,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
       registries: [
         { server: loginServer, identity: identity.id }
       ]
-      secrets: [
-        {
-          name: ingestion.name
-          identity: identity.id
-          keyVaultUrl: ingestion.properties.secretUri
-        }
-      ]
     }
     template: {
       containers: [
@@ -100,8 +82,6 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'Auth0__Domain', value: auth0Domain }
             { name: 'Auth0__Audience', value: auth0Audience }
             { name: 'Auth0__ClientId', value: auth0ClientId }
-            { name: 'Auth0__OwnerSubject', value: auth0OwnerSubject }
-            { name: 'Cerebro__IngestionKey', secretRef: ingestion.name }
             { name: 'Azure__SignalR__ConnectionString', value: signalRConnection }
           ]
           probes: [
