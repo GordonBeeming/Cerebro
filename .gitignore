@@ -8,3 +8,6 @@ node_modules/
 *.pfx
 *.pem
 *.key
+*.sqlite*
+*.zip
+__pycache__/

@@ -1,0 +1,85 @@
+dialog.key-sheet {
+  width: min(640px, 94vw);
+  max-height: 90dvh;
+  overflow-wrap: anywhere;
+  padding: clamp(14px, 4vw, 28px);
+  border: 1px solid #355270;
+  background:
+    radial-gradient(ellipse at top left, #133253, transparent 62%), #0a1224;
+  color: #f4fbff;
+}
+.key-sheet::backdrop {
+  background: #010715ca;
+  backdrop-filter: blur(14px);
+}
+.key-sheet svg,
+.key-sheet .key-owner,
+.key-sheet [role="status"] {
+  color: #95eeff;
+}
+.key-sheet .key-owner {
+  font:
+    13px "IBM Plex Mono",
+    monospace;
+  margin: 0 0 18px;
+}
+.key-sheet h3 {
+  padding: 0;
+}
+.key-sheet p {
+  line-height: 1.6;
+  font-size: 14px;
+}
+.key-sheet form {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  margin: 20px 0;
+  gap: 12px;
+}
+.key-sheet :is(input, select, button) {
+  min-height: 44px;
+}
+.key-sheet .key-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 16px 0;
+  border-top: 1px solid #304863;
+}
+.key-sheet .key-entry h3 {
+  margin-bottom: 5px;
+}
+.key-sheet .key-danger {
+  color: #ffabbe;
+}
+.key-sheet .key-box {
+  display: grid;
+  gap: 16px;
+  margin: 18px 0;
+}
+.key-sheet .key-box input {
+  width: 100%;
+  font:
+    14px "IBM Plex Mono",
+    monospace;
+}
+.key-sheet button:disabled {
+  cursor: default;
+}
+.key-sheet :focus-visible {
+  outline: 2px solid #86ebff;
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .key-sheet form {
+    grid-template-columns: 1fr auto;
+  }
+  .key-sheet form button {
+    grid-column: span 2;
+  }
+  .key-sheet .key-entry > div + div {
+    margin-left: auto;
+  }
+}

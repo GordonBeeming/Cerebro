@@ -1,0 +1,435 @@
+:root[data-theme="dark"] {
+  background: #02050e;
+  color: #eef7ff;
+}
+.instrument,
+.observatory {
+  --mono: "IBM Plex Mono", monospace;
+  --ice: #83efff;
+}
+.instrument {
+  position: absolute;
+  inset: 0 4vw auto;
+  display: flex;
+  align-items: center;
+  gap: 2vw;
+  z-index: 5;
+  pointer-events: none;
+}
+.instrument > * {
+  pointer-events: auto;
+}
+.instrument strong {
+  text-transform: uppercase;
+  letter-spacing: 0.47em;
+  text-shadow: 0 0 24px #74eaff77;
+}
+.telemetry {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 11px var(--mono);
+  color: #9dbed2;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.telemetry time {
+  margin-left: 12px;
+  opacity: 0.78;
+}
+.telemetry .on {
+  background: #65efea;
+  box-shadow: 0 0 12px #72fff3;
+}
+.monitor {
+  padding: 0;
+}
+.monitor > [role="alert"] {
+  position: absolute;
+  top: 8%;
+  z-index: 5;
+  color: #ffb991;
+  left: 4%;
+}
+.instrument .wordmark {
+  margin-right: auto;
+  background: none;
+  color: inherit;
+  padding: 12px 0;
+}
+.instrument .wordmark strong {
+  transition:
+    text-shadow 220ms ease,
+    color 220ms ease;
+}
+.instrument .wordmark:is(:hover, :focus-visible) strong {
+  color: #a6f7ff;
+  text-shadow:
+    0 0 8px #74eaffb3,
+    0 0 26px #37ceff9c;
+}
+:is(.instrument, .observatory) button {
+  -webkit-tap-highlight-color: transparent;
+}
+.observatory button {
+  transition:
+    color 180ms ease,
+    text-shadow 180ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .instrument .wordmark strong,
+  .observatory button {
+    transition: none;
+  }
+}
+.instrument .scope {
+  max-width: 18vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ice);
+}
+.details {
+  padding-top: clamp(78px, 11svh, 135px);
+  --line: #20304c;
+}
+[data-theme="dark"] .details .panel,
+[data-theme="dark"] .details input,
+[data-theme="dark"] .details select {
+  background-color: #091223;
+}
+.details :is(.card, .session, .lane button):hover {
+  border-color: #51b8dc;
+  background: #122743;
+}
+[data-theme="dark"] :is(.details, dialog) :is(input, select)::placeholder {
+  color: #9daec6;
+}
+[data-theme="dark"] .card .tag {
+  background: #143045;
+  color: #94e4ff;
+}
+[data-theme="dark"] .empty {
+  border-color: #203552;
+}
+[data-theme="dark"] .details :is(code, small) {
+  color: #acbedb;
+}
+[data-theme="dark"] .details progress {
+  accent-color: #61dff9;
+}
+[data-theme="dark"] [role="alert"] {
+  color: #ffbcae;
+}
+[data-theme="dark"] select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16'%3E%3Cpath d='M3 6l5 5 5-5' fill='none' stroke='%23a6c7f1' stroke-width='2'/%3E%3C/svg%3E");
+}
+@media (max-width: 650px) {
+  .instrument .scope {
+    position: absolute;
+    top: 56px;
+    right: 0;
+    max-width: 60vw;
+  }
+  .instrument:has(.scope) .telemetry {
+    display: none;
+  }
+  .instrument time {
+    display: none;
+  }
+}
+.observatory {
+  position: relative;
+  height: 100svh;
+  min-height: 460px;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 39% 39%, #02273d, transparent 45%),
+    radial-gradient(ellipse at 61% 45%, #211244, transparent 46%),
+    radial-gradient(ellipse at 50% 110%, #0d2547, transparent 54%), #01050f;
+}
+.wake {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.reading {
+  position: absolute;
+  bottom: 0;
+  right: 2.2vw;
+  height: 32px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font: 11px var(--mono);
+  color: #a1bacb;
+}
+.reading button {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  color: var(--ice);
+  letter-spacing: 0.04em;
+}
+.reading .rate {
+  min-width: 12ch;
+  justify-content: flex-end;
+  font: 14px var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-height: 32px;
+}
+.wake text {
+  fill: #99bbd5;
+  font: 11px var(--mono);
+  letter-spacing: 0.06em;
+}
+.wake .rim {
+  stroke-linejoin: round;
+}
+.crest {
+  filter: drop-shadow(0 0 3px #ffca78);
+}
+.tip {
+  filter: drop-shadow(0 0 5px #00ffed);
+}
+.scrub {
+  pointer-events: all;
+  cursor: crosshair;
+  touch-action: none;
+}
+.time-key {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  opacity: 0;
+  pointer-events: none;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+}
+.observatory:has(.time-key:focus-visible) .tip {
+  stroke: #fff;
+  stroke-width: 4;
+}
+.summons {
+  position: absolute;
+  z-index: 3;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+}
+.summons button {
+  color: #ffdc97;
+  white-space: nowrap;
+  text-shadow: 0 0 12px #ff8829;
+  font:
+    500 clamp(13px, 1.25vw, 21px) "Space Grotesk Variable",
+    sans-serif;
+}
+.flare {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff4b2;
+  box-shadow: 0 0 10px #ff8c29;
+  position: relative;
+}
+.flare::after {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 1px solid #ffc777;
+  animation: call 1.7s ease-out infinite;
+}
+@keyframes call {
+  from {
+    opacity: 1;
+    transform: scale(0.42);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+.immersive :is(.wake, .reading) {
+  display: none;
+}
+.instrument {
+  height: clamp(66px, 9svh, 108px);
+}
+.instrument .wordmark strong {
+  font-size: clamp(14px, 1.3vw, 22px);
+}
+.telemetry {
+  font-size: 11px;
+}
+.telemetry time {
+  font-size: 11px;
+}
+@media (max-width: 700px) {
+  .instrument {
+    gap: 7px;
+  }
+  .instrument time {
+    display: none;
+  }
+  .wake text {
+    font-size: 9px;
+  }
+  .summons {
+    top: 9%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flare::after {
+    animation: none;
+  }
+}
+.constellation {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: max(72px, 10svh);
+}
+.constellation canvas {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.entity {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 50%;
+  padding: 0;
+  touch-action: manipulation;
+}
+.entity {
+  visibility: hidden;
+}
+.cache-value {
+  color: #c9adff;
+  white-space: nowrap;
+}
+@media (max-width: 500px) {
+  .reading {
+    gap: 7px;
+    font-size: 9px;
+  }
+  .reading .rate {
+    font-size: 12px;
+    min-width: 6ch;
+  }
+}
+.orb-info {
+  position: absolute;
+  pointer-events: none;
+  z-index: 6;
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(356px, calc(100% - 28px));
+  padding: 21px 22px;
+  border: 1px solid #9ed9ff28;
+  border-inline-start: 2px solid var(--tone);
+  border-radius: 4px 18px 18px 4px;
+  background: #051120f2;
+  box-shadow: 0 18px 70px #0006;
+  backdrop-filter: blur(10px);
+  animation: arrive 0.18s ease-out both;
+  overflow-wrap: anywhere;
+}
+.orb-info.east {
+  right: 2.5vw;
+}
+.orb-info.west {
+  left: 2.5vw;
+}
+.orb-label,
+.orb-project,
+.orb-ticket strong {
+  font: 12px var(--mono);
+  color: var(--tone);
+}
+.orb-project {
+  color: #9cbbd4;
+}
+.orb-info h3 {
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: -0.3px;
+  margin: 10px 0;
+  padding: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+.orb-info dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: 5px;
+  margin: 15px 0;
+}
+.orb-info dt {
+  color: #adc1d7;
+  font-size: 13px;
+}
+.orb-info dd {
+  text-align: right;
+  font: 12px var(--mono);
+  color: #ecf8ff;
+}
+.orb-ticket {
+  padding-top: 10px;
+  margin: 8px 0 0;
+  border-top: 1px solid #7994bc38;
+  font-size: 14px;
+}
+.orb-ticket div {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 3px;
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (max-height: 780px) {
+  .orb-info {
+    padding: 13px 16px;
+  }
+  .orb-info dl {
+    gap: 2px;
+    margin: 8px 0;
+  }
+  .orb-info h3 {
+    -webkit-line-clamp: 2;
+    font-size: 15px;
+  }
+  .orb-ticket div {
+    -webkit-line-clamp: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb-info {
+    animation: none;
+  }
+}
