@@ -458,6 +458,7 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
     await post({ ...cloud, event: "Blocked" });
     await post({ ...cloud, event });
     const session = await cloudSession();
+    assert.equal(session.ended, event === "SessionEnd" ? 1 : 0);
     assert.equal(session.attention, null);
     assert.equal(session.attentionSince, null);
   }

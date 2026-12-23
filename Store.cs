@@ -313,7 +313,8 @@ sealed class Store(CerebroDbContext db)
         var cacheRead = c.CacheReadTokens ?? (tokenDelta == 0 ? priorCacheRead : null);
         var fresh = tokenDelta - cacheDelta;
         var priorAttention = s.Attention;
-        var attention = c.Event switch
+        var ended = c.Ended || c.Event == "SessionEnd";
+        var attention = ended ? null : c.Event switch
         {
             "PermissionRequest" or "WaitingOnYou" => "Waiting on you",
             "Blocked" => "Blocked",
@@ -332,7 +333,7 @@ sealed class Store(CerebroDbContext db)
         if (now >= s.Updated)
         {
             s.Updated = now;
-            s.Ended = c.Ended;
+            s.Ended = ended;
             s.Event = Field(c.Event);
             s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
             s.Model = Field(c.Model) ?? s.Model;

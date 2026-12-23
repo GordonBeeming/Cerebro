@@ -1,3 +1,4 @@
+import { isQuiet } from "./presence";
 import { apiFetch, signIn, signOut, token } from "./auth";
 import { describe, sessionRate, durationText } from "./sessionModel";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
@@ -433,7 +434,11 @@ function App() {
                     </b>
                     <span>
                       {s.source} ·{" "}
-                      {s.ended ? "Ended" : (s.attention ?? s.event ?? "Open")}
+                      {s.ended
+                        ? "Ended"
+                        : isQuiet(s, now)
+                          ? "Idle"
+                          : (s.attention ?? s.event ?? "Open")}
                     </span>
                     <code>{s.session}</code>
                     <span>
@@ -957,7 +962,8 @@ function Editor({
                 <ul>
                   {children.map(({ id, s }) => (
                     <li key={id}>
-                      {s.agent} · {s.model} · {s.ended ? "Ended" : "Open"}
+                      {s.agent} · {s.model} ·{" "}
+                      {s.ended ? "Ended" : isQuiet(s, now) ? "Idle" : "Open"}
                       <br />
                       {sessionSummary(data, s)}
                       <br />

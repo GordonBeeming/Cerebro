@@ -91,7 +91,7 @@ test("recent activity and context estimate have independent denominators", async
   );
   assert.equal(windowShare({ tokens: 68999278 }), null);
 });
-test("quiet sessions park after a minute, return on a report and stay visible for attention", async () => {
+test("quiet sessions retire after a minute, return on a report and stay visible for attention", async () => {
   const { isQuiet } = await import("../web/presence.ts");
   const s = { updated: 100, attention: null };
   assert(!isQuiet(s, 159.99));
@@ -211,4 +211,55 @@ test("scale and opacity start at zero and reach zero again at departure", () => 
     [1, 0.5, 0],
   );
   assert.equal(updateLife(exit, 59, false, false, 10), undefined);
+});
+
+test("quiet sessions shrink over 15 seconds and wake without a jump", () => {
+  const active = updateLife(undefined, 0, true, false, 0);
+  const fading = updateLife(active, 60, false, false, 0, 60);
+  assert.equal(opacity(fading, 60), 1);
+  assert.equal(opacity(fading, 67.5), 0.5);
+  assert.equal(opacity(fading, 75), 0);
+  assert.equal(updateLife(fading, 75, false, false, 0, 60), undefined);
+  assert.equal(updateLife(active, 600, false, false, 0, 60), undefined);
+  const awake = updateLife(fading, 67.5, true, false, 0);
+  assert.equal(opacity(awake, 67.5), 0.5);
+  assert.equal(opacity(awake, 70.5), 1);
+  const ended = updateLife(active, 20, false, false, 0);
+  assert.equal(opacity(ended, 24), 0);
+});
+test("departures curve in different directions without a shared destination", async () => {
+  const { exitDrift } = await import("../web/presence.ts");
+  const bearings = new Set();
+  for (let i = 0; i < 20; i++) {
+    const p = exitDrift(i * 47, 100, 0.5),
+      q = exitDrift(i * 47, 100, 1);
+    assert.ok(Math.abs(Math.hypot(p.x, p.y) - 50) < 1e-8);
+    assert.ok(Math.abs(p.x * q.y - p.y * q.x) > 100);
+    bearings.add(Math.sign(q.x) + "," + Math.sign(q.y));
+  }
+  assert.equal(bearings.size, 4);
+});
+test("active children and attention preserve their ancestry only", async () => {
+  const { visibleFamily } = await import("../web/presence.ts");
+  const s = { updated: 1, attention: null };
+  const all = [
+    { id: "parent", s },
+    { id: "child", parent: "parent", s },
+    { id: "leaf", parent: "child", s: { ...s, updated: 90 } },
+    { id: "unrelated", s },
+  ];
+  assert.deepEqual(
+    visibleFamily(all, 100).map((i) => i.id),
+    ["parent", "child", "leaf"],
+  );
+  assert.deepEqual(visibleFamily(all, 150), []);
+  all[2].s.attention = "Waiting on you";
+  assert.equal(visibleFamily(all, 999).length, 3);
+});
+test("a confirmed close during drift continues from its current size", () => {
+  const active = updateLife(undefined, 0, true, false, 0);
+  const idle = updateLife(active, 60, false, false, 0, 60);
+  const closed = updateLife(idle, 65, false, false, 0);
+  assert.equal(opacity(closed, 65), opacity(idle, 65));
+  assert.equal(updateLife(closed, 69, false, false, 0), undefined);
 });

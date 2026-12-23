@@ -25,19 +25,16 @@ import { nameOf } from "./data";
 import { delay } from "./playback";
 import {
   isQuiet,
+  visibleFamily,
+  idleAfter,
+  exitDrift,
   updateLife,
   progress,
   opacity,
   smooth,
   type Lifetime,
 } from "./presence";
-import {
-  childRatio,
-  layout,
-  sessionLayout,
-  hitDiameter,
-  resizePositions,
-} from "./constellation";
+import { childRatio, layout, resizePositions } from "./constellation";
 
 type Body = ReturnType<typeof describe>[number];
 type Signal = ReturnType<typeof telemetry>;
@@ -312,8 +309,13 @@ export default function Orbs({
   const [hover, setHover] = useState<{ id: string; right: boolean }>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const items = useMemo(() => describe(channels), [channels]);
-  const lifetimes = useRef(new Map<string, { life: Lifetime; item: Body }>());
+  const second = Math.floor(playhead + delay);
+  const all = useMemo(() => describe(channels), [channels]);
+  const openIds = useMemo(() => new Set(all.map((i) => i.id)), [all]);
+  const items = useMemo(() => visibleFamily(all, second), [all, second]);
+  const lifetimes = useRef(
+    new Map<string, { life: Lifetime; item: Body; lastSeen: number }>(),
+  );
   const motionRef = useRef(
     new Map<
       string,
@@ -337,12 +339,12 @@ export default function Orbs({
   // Keep every button mounted throughout its lifetime, including the render
   // immediately before the animation loop detects a departure.
   const [retained, setRetained] = useState<Body[]>([]);
-  const live = useRef({ items, playhead });
+  const live = useRef({ items, playhead, openIds });
   const refresh = useRef(() => {});
   useEffect(() => {
-    live.current = { items, playhead };
+    live.current = { items, playhead, openIds };
     refresh.current();
-  }, [items, playhead]);
+  }, [items, playhead, openIds]);
   useEffect(() => {
     const node = canvas.current;
     const context = node?.getContext("2d");
@@ -398,7 +400,7 @@ export default function Orbs({
           item.s.started,
         );
         if (life) {
-          memory.set(item.id, { life, item });
+          memory.set(item.id, { life, item, lastSeen: now });
         }
       }
       for (const [id, row] of memory) {
@@ -409,6 +411,14 @@ export default function Orbs({
           false,
           false,
           row.item.s.started,
+          live.current.openIds.has(id)
+            ? (row.life.departed ??
+                Math.max(
+                  row.item.s.updated + idleAfter,
+                  row.life.born,
+                  row.lastSeen,
+                ))
+            : undefined,
         );
         if (!life || reduced.matches) {
           memory.delete(id);
@@ -437,16 +447,10 @@ export default function Orbs({
         mature.filter((item) => isQuiet(item.s, now)).map((item) => item.id),
       );
       const signature = JSON.stringify(
-        mature.map((item) => [item.id, item.parent, quiet.has(item.id)]),
+        mature.map((item) => [item.id, item.parent]),
       );
       if (prior !== signature) {
-        field.positions = positions = sessionLayout(
-          mature,
-          quiet,
-          width,
-          height,
-          positions,
-        );
+        field.positions = positions = layout(mature, width, height, positions);
         prior = signature;
       }
       const children = new Map<string, Body[]>();
@@ -464,7 +468,7 @@ export default function Orbs({
         const item = lookup.get(p.id),
           signal = signals.get(p.id);
         if (!item || !signal) continue;
-        const parked = quiet.has(item.id);
+        const quietNow = quiet.has(item.id);
         const phase = item.seed % 997;
         const growth = separate.get(item.id) ?? 0;
         const size = growth * (visible.get(item.id) ?? 0);
@@ -479,26 +483,38 @@ export default function Orbs({
           y: host && growth < 1 ? host.y + host.r * 0.96 * sin(theta) : p.y,
           r: p.r,
           spin: phase,
-          rest: parked ? 1 : 0,
+          rest: quietNow ? 1 : 0,
           beat: 0,
           pace: 0,
           gain: 0,
         };
         const m = motion.get(p.id) ?? initial;
         const span = mature.length === 1 ? 0.139 : 0.096;
-        m.rest += ((parked ? 1 : 0) - m.rest) * ease;
-        const wander = reduced.matches || parked ? 0 : span * p.r;
+        m.rest += ((quietNow ? 1 : 0) - m.rest) * ease;
+        const wander = reduced.matches ? 0 : span * p.r;
+        const drift = exitDrift(
+          item.seed,
+          p.r,
+          reduced.matches || active.has(item.id)
+            ? 0
+            : 1 - (visible.get(item.id) ?? 1),
+        );
         const elapsed = Math.max(0, playhead + delay - item.s.started);
-        m.x += (p.x + wander * sin(elapsed * 0.39 + phase) - m.x) * ease;
-        m.y += (p.y + wander * cos(elapsed * 0.49 + phase) - m.y) * ease;
+        m.x +=
+          (p.x + drift.x + wander * sin(elapsed * 0.39 + phase) - m.x) * ease;
+        m.y +=
+          (p.y + drift.y + wander * cos(elapsed * 0.49 + phase) - m.y) * ease;
         m.r += (p.r - m.r) * ease;
-        if (host && !quiet.has(item.parent ?? "") && !parked)
+        if (host && !quiet.has(item.parent ?? "") && !quietNow)
           m.r = Math.min(m.r, host.r * childRatio);
-        if (!reduced.matches && !parked)
+        if (!reduced.matches && !quietNow)
           m.spin +=
             dt * (item.s.source === "Cloud" ? -1 : 1) * 1.8 * signal.energy;
         const hz =
-          parked || item.s.attention || reduced.matches || !active.has(item.id)
+          quietNow ||
+          item.s.attention ||
+          reduced.matches ||
+          !active.has(item.id)
             ? 0
             : ticketPulse(item.issues).hz;
         // Integrate phase so changes to ticket membership never reset the beat.
@@ -507,11 +523,11 @@ export default function Orbs({
         m.beat = (m.beat + m.pace * dt) % 1;
         motion.set(p.id, m);
         if (button) {
-          button.dataset.state = parked ? "quiet" : "active";
+          button.dataset.state = quietNow ? "quiet" : "active";
           button.style.visibility =
             size > 0 && active.has(item.id) ? "visible" : "hidden";
           button.style.width = button.style.height =
-            size * hitDiameter(m.r, parked) + "px";
+            size * Math.max(36, m.r * 2.3) + "px";
         }
         if (button)
           button.style.transform =
@@ -606,16 +622,7 @@ export default function Orbs({
             now,
           );
           target.restore();
-          if (m.rest < 0.97)
-            markings(target, item, m.r, playhead, reduced.matches);
-          else {
-            target.strokeStyle = hue(item.provider, 78);
-            target.globalAlpha = 0.65;
-            target.lineWidth = 1;
-            target.beginPath();
-            target.arc(0, 0, m.r, 0, tau);
-            target.stroke();
-          }
+          markings(target, item, m.r, playhead, reduced.matches);
         }
         target.restore();
         if (target === overlay) {

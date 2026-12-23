@@ -72,19 +72,6 @@ test("a busy field retains each session and its spacing", () => {
   assert.equal(new Set(positions.map(({ id }) => id)).size, input.length);
   assertClearance(positions, 960, 540);
 });
-test("quiet sessions keep a stable right-edge position outside the active field", async () => {
-  const { sessionLayout } = await import("../web/constellation.ts");
-  const input = sessions(6);
-  const ids = new Set(input.slice(1).map((s) => s.id));
-  const output = sessionLayout(input, ids, 1194, 520);
-  assert.deepEqual(output, sessionLayout(input.reverse(), ids, 1194, 520));
-  for (const p of output.slice(1)) {
-    assert(p.x > 1100 && p.r <= 19);
-    assert(p.x + p.r <= 1194 && p.y + p.r <= 520);
-  }
-  assert(output[0].x < 597 && output[0].r > 120);
-});
-
 test("adding a lexically earlier identity preserves established positions", () => {
   const roots = ["d", "h", "k", "m"].map((id) => ({
     id: JSON.stringify(["Codex", "Local", id]),
@@ -146,38 +133,6 @@ test("fresh groups centre independently and zero-to-one-to-two round trips stay 
   const promoted = layout(fresh, 1194, 542, child);
   assertClearance(promoted, 1194, 542);
   assert.equal(promoted[0].r, promoted[1].r);
-});
-
-test("rail preserves occupied slots, wakes into active layout and has disjoint hit targets", async () => {
-  const { sessionLayout, hitDiameter } =
-    await import("../web/constellation.ts");
-  for (const count of [20, 100, 300]) {
-    const input = sessions(count);
-    const quiet = new Set(input.map((i) => i.id));
-    const original = sessionLayout(input, quiet, 1194, 542);
-    const added = sessionLayout(
-      [{ id: "0" }, ...input],
-      new Set([...quiet, "0"]),
-      1194,
-      542,
-      original,
-    );
-    for (const [i, p] of added.entries()) {
-      if (count === 20 && p.id !== "0") {
-        const old = original.find((x) => x.id === p.id);
-        assert.equal(p.x, old.x);
-        assert.equal(p.y, old.y);
-      }
-      for (const other of added.slice(0, i))
-        assert.ok(
-          Math.hypot(p.x - other.x, p.y - other.y) >= hitDiameter(p.r, true),
-        );
-    }
-    assert.deepEqual(
-      sessionLayout(input.slice(0, 2), new Set(), 1194, 542, original),
-      layout(input.slice(0, 2), 1194, 542),
-    );
-  }
 });
 
 test("resize preserves relative positions and animation state", async () => {

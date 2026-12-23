@@ -4,7 +4,6 @@ type ObjectPosition = {
   x: number;
   y: number;
   r: number;
-  slot?: number;
 };
 
 const goldenAngle = Math.PI * (3 - Math.sqrt(5));
@@ -40,9 +39,7 @@ export function layout(
   // Place established bodies first. A new ID must never re-seed its neighbours.
   const present = new Set(items.map((i) => i.id));
   const anchors = new Map(
-    previous
-      .filter((p) => present.has(p.id) && p.slot === undefined)
-      .map((p) => [p.id, p]),
+    previous.filter((p) => present.has(p.id)).map((p) => [p.id, p]),
   );
   const ordered = [...items].sort(
     (a, b) =>
@@ -208,70 +205,6 @@ export function layout(
     }
   }
   return [];
-}
-
-// The rail is separate from the active packing. Multiple columns keep
-// long-lived sessions reachable without displacing the field on every report.
-export function sessionLayout(
-  items: Item[],
-  quiet: Set<string>,
-  width: number,
-  height: number,
-  previous: ObjectPosition[] = [],
-) {
-  const parked = items
-    .filter((item) => quiet.has(item.id))
-    .sort((a, b) => a.id.localeCompare(b.id));
-  if (!parked.length) return layout(items, width, height, previous);
-  const maxRail = Math.min(width * 0.24, 240);
-  if (width <= 0 || height <= 0) return [];
-  // Quantized pitch keeps the grid fixed until it actually runs out of slots.
-  let cell = Math.min(52, maxRail, height);
-  while (Math.floor(height / cell) * Math.floor(maxRail / cell) < parked.length)
-    cell *= 0.88;
-  const rows = Math.floor(height / cell);
-  const cols = Math.ceil(parked.length / rows);
-  const rail = Math.min(maxRail, cell * cols + 16);
-  const slots = new Map<string, number>();
-  const used = new Set<number>();
-  for (const { id, slot } of previous) {
-    if (slot === undefined || slot >= rows * cols || !quiet.has(id)) continue;
-    slots.set(id, slot);
-    used.add(slot);
-  }
-  let next = 0;
-  const active = layout(
-    items.filter((item) => !quiet.has(item.id)),
-    width - rail,
-    height,
-    previous,
-  );
-  return [
-    ...active,
-    ...parked.map(({ id }) => {
-      while (used.has(next)) next++;
-      const slot = slots.get(id) ?? next++;
-      const row = slot % rows;
-      // Fill from the centre outward, reserving holes for later arrivals.
-      const offset =
-        (row % 2 === 0 ? 1 : -1) * Math.ceil(row / 2) +
-        (rows % 2 === 0 ? 0.5 : 0);
-      return {
-        id,
-        slot,
-        x:
-          width -
-          (Math.floor(slot / rows) + 0.5) * cell -
-          (rail - cols * cell) / 2,
-        y: height / 2 + offset * cell,
-        r: cell * 0.35,
-      };
-    }),
-  ];
-}
-
-export function hitDiameter(radius: number, parked: boolean) {
-  return parked ? radius * 2.3 : Math.max(36, radius * 2.3);
 }
 
 export function resizePositions<T extends { x: number; y: number; r: number }>(
