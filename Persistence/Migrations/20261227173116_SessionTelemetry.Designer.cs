@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace Cerebro.Persistence.Migrations;
 
 [DbContext(typeof(CerebroDbContext))]
-[Migration("20261227165244_SessionRunAndSampleModel")]
-partial class _20261227165244_SessionRunAndSampleModel
+[Migration("20261227173116_SessionTelemetry")]
+partial class _20261227173116_SessionTelemetry
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -254,6 +254,9 @@ partial class _20261227165244_SessionRunAndSampleModel
                 b.Property<bool>("Measured")
                     .HasColumnType("bit");
 
+                b.Property<long?>("MetadataAt")
+                    .HasColumnType("bigint");
+
                 b.Property<string>("Model")
                     .HasColumnType("nvarchar(max)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -403,21 +406,24 @@ partial class _20261227165244_SessionRunAndSampleModel
                     .HasColumnType("nvarchar(120)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<string>("Model")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .HasDefaultValue("")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<long?>("Cache")
                     .HasColumnType("bigint");
 
                 b.Property<long?>("Fresh")
                     .HasColumnType("bigint");
 
-                b.Property<string>("Model")
-                    .HasMaxLength(200)
-                    .HasColumnType("nvarchar(200)")
-                    .UseCollation("Latin1_General_100_BIN2");
-
                 b.Property<long>("Tokens")
                     .HasColumnType("bigint");
 
-                b.HasKey("Owner", "Second", "Agent", "Source", "Session");
+                var key = b.HasKey("Owner", "Second", "Agent", "Source", "Session", "Model");
+
+                SqlServerKeyBuilderExtensions.IsClustered(key, false);
 
                 b.ToTable("UsageSamples");
             });

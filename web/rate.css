@@ -25,7 +25,7 @@
   display: grid;
 }
 @media (hover: hover) {
-  .reading .rate:hover .burn-detail {
+  .reading .rate:not([data-dismissed="true"]):hover .burn-detail {
     display: grid;
   }
 }

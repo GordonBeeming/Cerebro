@@ -59,7 +59,7 @@ sealed class Store(CerebroDbContext db)
                           select new
                           {
                               u.Second,
-                              Model = u.Model ?? s.Model,
+                              u.Model,
                               u.Agent,
                               u.Session,
                               u.Source,
@@ -261,14 +261,16 @@ sealed class Store(CerebroDbContext db)
         return db.Add(new ProjectRow { Owner = owner, Path = path }).Entity;
     }
 
-    string ResolveProject(string owner, string path, List<ProjectRow> projects, string? repository = null)
+    string ResolveProject(string owner, string path, List<ProjectRow> projects, string? repository = null, string? existingPath = null)
     {
         if (repository != null)
         {
             var root = ProjectPath(repository);
             var specific = projects.FirstOrDefault(p => p.Workflow != null && p.Path != "" && (p.Path == path || p.Path == root || path.StartsWith(p.Path + "/", StringComparison.Ordinal) || root.StartsWith(p.Path + "/", StringComparison.Ordinal)));
             if (specific != null) return specific.Path;
-            return (projects.FirstOrDefault(p => p.Path == root) ?? AddProject(owner, root, projects)).Path;
+            if (projects.Any(p => p.Path == root)) return root;
+            if (existingPath != null && projects.Count >= 100) return existingPath;
+            return AddProject(owner, root, projects).Path;
         }
         return (projects.FirstOrDefault(p => p.Path != "" && (path == p.Path || path.StartsWith(p.Path + "/", StringComparison.Ordinal)))
             ?? AddProject(owner, path, projects)).Path;
@@ -315,8 +317,9 @@ sealed class Store(CerebroDbContext db)
         }
         if (c.RunStarted is <= 0 || c.RunStarted > now)
             throw new ArgumentException("Invalid run start time.");
-        if (!first && now >= s.Updated && c.Repository != null && s.Path != c.Repository)
-            s.Path = ResolveProject(owner, ProjectPath(c.Path), await ProjectsAsync(owner, ct), c.Repository);
+        var freshMetadata = now >= (s.MetadataAt ?? s.Updated);
+        if (!first && freshMetadata && c.Repository != null && s.Path != c.Repository)
+            s.Path = ResolveProject(owner, ProjectPath(c.Path), await ProjectsAsync(owner, ct), c.Repository, s.Path);
         if (ticket != null && !s.TicketAssigned) await LinkAsync(s, ticket.Id, ct);
         static string? Field(string? value) => value == null ? null : Required(value, 200);
         var previous = s.Tokens;
@@ -349,29 +352,33 @@ sealed class Store(CerebroDbContext db)
         s.Started = Math.Min(s.Started, c.Started ?? now);
         s.Measured |= c.Tokens.HasValue;
         s.CacheReadTokens = cacheRead;
-        if (c.RunStarted is long confirmedRun && confirmedRun > (s.RunStarted ?? 0))
-            s.RunStarted = confirmedRun;
-        if (now >= s.Updated)
+        var run = c.RunStarted ?? (c.Event == "SessionStart" ? now : (long?)null);
+        if (run > (s.RunStarted ?? 0))
         {
-            var model = Field(c.Model);
-            if (model != null && model != s.Model) s.ContextTokens = s.ContextWindow = null;
-            s.Model = model ?? s.Model;
+            s.RunStarted = run;
+            if (freshMetadata) s.ContextTokens = s.ContextWindow = null;
+        }
+        var reportedModel = Field(c.Model);
+        if (freshMetadata)
+        {
+            s.MetadataAt = now;
+            if (reportedModel != null && reportedModel != s.Model) s.ContextTokens = s.ContextWindow = null;
+            s.Model = reportedModel ?? s.Model;
             s.ContextTokens = c.ContextTokens ?? s.ContextTokens;
             s.ContextWindow = c.ContextWindow ?? s.ContextWindow;
             s.Branch = Field(c.Branch) ?? s.Branch;
             s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
             s.ParentId = Field(c.ParentId) ?? s.ParentId;
-            if (c.Event != "Metadata")
-            {
-                if (c.RunStarted == null && c.Event == "SessionStart") s.RunStarted = now;
-                s.Updated = now;
-                s.Ended = ended;
-                s.Event = Field(c.Event);
-                s.TurnId = Field(c.TurnId) ?? s.TurnId;
-                s.Attention = attention;
-                s.AttentionSince = attentionSince;
-                if (c.Summary != null) s.Summary = Required(c.Summary, 240);
-            }
+        }
+        if (now >= s.Updated && c.Event != "Metadata")
+        {
+            s.Updated = now;
+            s.Ended = ended;
+            s.Event = Field(c.Event);
+            s.TurnId = Field(c.TurnId) ?? s.TurnId;
+            s.Attention = attention;
+            s.AttentionSince = attentionSince;
+            if (c.Summary != null) s.Summary = Required(c.Summary, 240);
         }
         var delta = c.Baseline || (first && c.Event is "SessionStart" or "Resume") ? 0 : tokenDelta;
         if (first && c.History is { } history && (history.Count > 0 || c.Event == "SessionEnd"))
@@ -403,16 +410,17 @@ sealed class Store(CerebroDbContext db)
             minute.Tokens += delta;
             minute.Fresh = AddKnown(minute.Fresh, fresh);
             minute.Cache = AddKnown(minute.Cache, cacheDelta);
-            var sample = await db.UsageSamples.FindAsync([owner, now, s.Agent, s.Source, s.Session], ct)
+            var sampleModel = reportedModel ?? (freshMetadata ? s.Model : null) ?? "";
+            var sample = await db.UsageSamples.FindAsync([owner, now, s.Agent, s.Source, s.Session, sampleModel], ct)
                 ?? db.Add(new UsageSampleRow
                 {
                     Owner = owner,
                     Agent = s.Agent,
                     Source = s.Source,
                     Session = s.Session,
+                    Model = sampleModel,
                     Second = now
                 }).Entity;
-            sample.Model ??= s.Model;
             sample.Tokens += delta;
             sample.Fresh = AddKnown(sample.Fresh, fresh);
             sample.Cache = AddKnown(sample.Cache, cacheDelta);

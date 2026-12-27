@@ -562,6 +562,12 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
   assert.equal(refreshed.contextTokens, null);
   assert.equal(refreshed.updated, closed.updated);
   assert.equal(refreshed.ended, 1);
+  await post({ ...usage, event: "Metadata", occurredAt: closed.updated });
+  const stillClosed = (await state()).sessions.find(
+    (s) => s.session === run.session,
+  );
+  assert.equal(stillClosed.model, "claude-opus-5-6");
+  assert.equal(stillClosed.contextWindow, null);
   assert(!(await state()).events.some((e) => e.detail.includes("Metadata")));
   const baseline = {
     ...usage,
@@ -581,6 +587,43 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
       .filter((x) => x.model === usage.model)
       .reduce((n, x) => n + x.tokens, 0),
     400,
+  );
+  const mixed = {
+    ...usage,
+    session: "mixed",
+    occurredAt: recovered.now,
+    tokens: 100,
+    cacheReadTokens: 0,
+  };
+  await post(mixed);
+  await post({ ...mixed, model: "claude-opus-5-6", tokens: 200 });
+  const split = (await state()).samples.filter(
+    (s) => s.path === usage.repository,
+  );
+  assert.equal(
+    split
+      .filter((x) => x.model === usage.model)
+      .reduce((n, x) => n + x.tokens, 0),
+    500,
+  );
+  assert.equal(
+    split
+      .filter((x) => x.model === "claude-opus-5-6")
+      .reduce((n, x) => n + x.tokens, 0),
+    100,
+  );
+  await post({
+    ...mixed,
+    tokens: 200,
+    model: "claude-opus-5-6",
+    event: "SessionStart",
+    runStarted: recovered.now,
+    contextWindow: null,
+    contextTokens: null,
+  });
+  assert.equal(
+    (await state()).sessions.find((s) => s.session === "mixed").contextWindow,
+    null,
   );
 });
 test("cloud endpoints reject anonymous and write-only dashboard access", async (t) => {

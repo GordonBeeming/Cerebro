@@ -1,4 +1,4 @@
-import { projectRoot } from "./project.mjs";
+import { resolveRepository } from "./project.mjs";
 import { claudeContextWindow } from "./claude-context.mjs";
 import { root } from "./register.mjs";
 import { productionOrigin, push, testOrigin } from "./push.mjs";
@@ -11,7 +11,8 @@ import {
   unlinkSync,
   statSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
+import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendEvent,
@@ -49,6 +50,17 @@ const sessionId = ({ agent, session, source }) =>
   createHash("sha256")
     .update(JSON.stringify([agent, session, source]))
     .digest("hex");
+// Only transcripts that the old single-account collector could not read
+// need an import. Never advance this boundary on a normal restart.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS collector_upgrades (name TEXT PRIMARY KEY, at_ms INTEGER NOT NULL)",
+);
+db.prepare(
+  "INSERT OR IGNORE INTO collector_upgrades VALUES ('claude-accounts',?)",
+).run(Date.now());
+const accountUpgrade = db
+  .prepare("SELECT at_ms FROM collector_upgrades WHERE name='claude-accounts'")
+  .get().at_ms;
 const previouslySeen = new Map();
 for (const row of db
   .prepare(
@@ -65,6 +77,7 @@ for (const row of db
   previouslySeen.set(sessionId(row), row);
 
 function restoreRun(data, prior) {
+  delete data.recovering;
   data.runStarted ??= prior?.run ?? undefined;
   if (data.agent !== "Claude") return;
   // Existing cumulative counters must keep their original origin. Older
@@ -87,8 +100,6 @@ function track(data) {
   if (!old) {
     const prior = previouslySeen.get(id);
     restoreRun(data, prior);
-    if (data.agent === "Claude" && prior && prior.measured == null)
-      data.recovering = true;
     if (prior?.repository) data.repository = prior.repository;
   }
   return [
@@ -144,20 +155,30 @@ for (const { id, state } of db.prepare("SELECT * FROM active").all()) {
   const row = JSON.parse(state);
   const prior = previouslySeen.get(id);
   restoreRun(row.data, prior);
-  if (row.data.agent === "Claude" && prior?.measured == null && prior?.run)
-    row.data.recovering = true;
   active.set(id, { ...row, state: {} });
 }
-function resolveRepository(row) {
-  if (row.state.projectPath !== row.data.path) {
-    row.state.projectPath = row.data.path;
-    row.data.repository = projectRoot(row.data.path, row.data.repository);
-  }
+function appendReport({ imported, ...report }) {
+  if (imported)
+    appendEvent(db, {
+      ...report,
+      ...imported,
+      history: undefined,
+      event: "Metadata",
+      baseline: true,
+      key: randomUUID(),
+    });
+  appendEvent(db, report);
 }
 function sample(row) {
   resolveRepository(row);
   try {
-    const { recovering, ...data } = row.data;
+    const data = row.data;
+    const importing =
+      data.agent === "Claude" &&
+      row.sent == null &&
+      data.usageSince * 1000 < accountUpgrade &&
+      data.transcript?.startsWith(join(homedir(), ".claude-accounts") + sep);
+    row.state.importBefore = importing ? accountUpgrade : undefined;
     const report = inspectComplete(data, row.state);
     if (data.agent === "Claude") {
       report.usageSince = data.usageSince;
@@ -167,11 +188,13 @@ function sample(row) {
         undefined,
         data.runStarted,
       );
-      if (recovering) {
-        if (report.tokens != null) report.baseline = true;
-        // Once the existing file has been scanned, future usage belongs to
-        // new work even if this initial snapshot contained no usage at all.
-        if (row.state.file) delete row.data.recovering;
+      if (importing && row.state.importedTokens > 0) {
+        if (row.state.importedTokens === report.tokens) report.baseline = true;
+        else
+          report.imported = {
+            tokens: row.state.importedTokens,
+            cacheReadTokens: row.state.importedCache,
+          };
       }
     }
     return report;
@@ -183,7 +206,7 @@ function sample(row) {
         error.code ?? error.name,
       );
     row.warned = true;
-    const { usageSince, recovering, ...fallback } = row.data;
+    const { usageSince, ...fallback } = row.data;
     return fallback;
   }
 }
@@ -250,11 +273,10 @@ function scan() {
     const report = sample(row);
     // The summary belongs to its hook event and must not be repeated by usage polls.
     delete row.data.summary;
-    if (report.tokens != null) delete row.data.recovering;
     row.sent = report.tokens ?? row.sent;
     row.reported = metadata(report);
     transaction(db, () => {
-      appendEvent(db, report);
+      appendReport(report);
       persist.run(id, storedState(row));
       db.prepare("DELETE FROM ingress WHERE seq = ?").run(hook.seq);
     });
@@ -331,11 +353,10 @@ function scan() {
       if (row.data.discovered && current.ended !== row.reported?.ended)
         event = current.ended ? "SessionEnd" : "SessionStart";
       const next = { ...row, data: { ...row.data }, reported: current };
-      if (report.tokens != null) delete next.data.recovering;
       if (report.tokens != null)
         next.sent = Math.max(row.sent ?? 0, report.tokens);
       transaction(db, () => {
-        appendEvent(db, {
+        appendReport({
           ...report,
           tokens: next.sent,
           key: randomUUID(),

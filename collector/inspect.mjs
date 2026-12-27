@@ -204,6 +204,8 @@ export function inspect(data, state, home = homedir()) {
           offset: 0,
           skippingRecord: false,
           seen: new Map(),
+          importedTokens: 0,
+          importedCache: 0,
           history: {},
           tokens: undefined,
           cacheReadTokens: undefined,
@@ -350,7 +352,19 @@ export function inspect(data, state, home = homedir()) {
                   (state.cacheReadTokens ?? 0) +
                   cached -
                   (previous?.cached ?? 0);
+              const imported =
+                state.importBefore &&
+                Date.parse(r.timestamp) < state.importBefore;
+              if (imported || previous?.imported) {
+                state.importedTokens +=
+                  (imported ? count : 0) -
+                  (previous?.imported ? previous.count : 0);
+                state.importedCache +=
+                  (imported ? (cached ?? previous?.cached ?? 0) : 0) -
+                  (previous?.imported ? (previous.cached ?? 0) : 0);
+              }
               state.seen.set(r.message.id, {
+                imported,
                 count,
                 cached: cached ?? previous?.cached,
               });

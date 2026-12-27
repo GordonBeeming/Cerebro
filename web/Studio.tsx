@@ -115,6 +115,7 @@ function Pick({
     </label>
   );
 }
+const rangeEnd = (frame: number) => Math.max(120, Math.ceil(frame / 120) * 120);
 const named = (b: Body) => b.model.replace(/^gpt-[\d.]+-|^claude-/, "");
 export default function Studio() {
   const [initial] = useState(restore);
@@ -126,6 +127,7 @@ export default function Studio() {
       shared.current = next.shared;
       play(false);
       seek(next.scene.frame);
+      setDuration(rangeEnd(next.scene.frame));
       set(next.scene);
       select(next.scene.bodies[0]?.id ?? 0);
       hide(false);
@@ -145,6 +147,10 @@ export default function Studio() {
   const [message, notify] = useState("");
   const [tab, show] = useState("Session");
   const [frame, seek] = useState(scene.frame);
+  const [duration, setDuration] = useState(() => rangeEnd(scene.frame));
+  useEffect(() => {
+    if (frame > duration) setDuration(rangeEnd(frame));
+  }, [frame, duration]);
   const elapsed = useRef(frame);
   elapsed.current = frame;
   const value = scene.bodies.find((b) => b.id === selected) ?? scene.bodies[0];
@@ -188,7 +194,8 @@ export default function Studio() {
     };
     window.addEventListener("keydown", key);
     window.addEventListener("pagehide", save);
-    if (!playing) save();
+    // Frame changes are deferred during playback, scene edits are not.
+    save();
     return () => {
       window.removeEventListener("keydown", key);
       window.removeEventListener("pagehide", save);
@@ -366,6 +373,7 @@ export default function Studio() {
                     set(initialScene());
                     play(false);
                     seek(0);
+                    setDuration(rangeEnd(0));
                     select(1);
                     show("Session");
                   }
@@ -386,7 +394,7 @@ export default function Studio() {
                 aria-label="Animation frame"
                 type="range"
                 min="0"
-                max={Math.max(120, Math.ceil(frame / 120) * 120)}
+                max={duration}
                 step=".05"
                 value={frame}
                 onChange={(e) => {

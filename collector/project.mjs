@@ -16,6 +16,7 @@ export function projectRoot(path, fallback = path) {
         "--path-format=absolute",
         "--show-toplevel",
         "--git-common-dir",
+        "--git-dir",
       ],
       {
         encoding: "utf8",
@@ -35,15 +36,41 @@ export function projectRoot(path, fallback = path) {
     if (error.code || error.status !== undefined) return fallback;
     throw error;
   }
-  const [root, common, ...extra] = output.replace(/\r?\n$/, "").split(/\r?\n/);
+  const [root, common, gitDir, ...extra] = output
+    .replace(/\r?\n$/, "")
+    .split(/\r?\n/);
   if (
     extra.length ||
     !root ||
     !common ||
+    !gitDir ||
+    !isAbsolute(gitDir) ||
     !isAbsolute(root) ||
     !isAbsolute(common)
   )
     return fallback;
   // Separate git dirs and submodules can put metadata in arbitrary locations.
-  return basename(common) === ".git" ? dirname(common) : root;
+  return gitDir !== common && basename(common) === ".git"
+    ? dirname(common)
+    : root;
+}
+
+// A failed lookup must not replace a confirmed repository or become permanent.
+export function resolveRepository(row, now = Date.now(), lookup = projectRoot) {
+  const { state, data } = row;
+  if (state.projectPath !== data.path) {
+    state.projectPath = data.path;
+    state.retryProjectAt = 0;
+    state.projectDelay = 1000;
+  }
+  if (now < state.retryProjectAt) return;
+  const found = lookup(data.path, null);
+  if (found) {
+    data.repository = found;
+    state.retryProjectAt = Infinity;
+  } else {
+    data.repository ??= data.path;
+    state.retryProjectAt = now + state.projectDelay;
+    state.projectDelay = Math.min(state.projectDelay * 2, 60000);
+  }
 }

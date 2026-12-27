@@ -78,7 +78,9 @@ async Task CopyAsync<T>(string table, IQueryable<T> destination) where T : class
 {
     var entity = db.Model.FindEntityType(typeof(T)) ?? throw new InvalidOperationException("Unknown table.");
     var columns = entity.GetProperties().Select(p => p.Name)
-        .Where(name => name != "Owner" && name != "Sequence").ToArray();
+        .Where(name => name != "Owner" && name != "Sequence")
+        .Where(name => table != "sessions" || name is not ("MetadataAt" or "RunStarted"))
+        .Where(name => table != "usage_samples" || name != "Model").ToArray();
     using var command = Query($"SELECT $owner, {string.Join(", ", columns.Select(name => $"[{name}]"))} FROM [{table}] ORDER BY rowid");
     command.Parameters.AddWithValue("$owner", owner);
     using var bulk = new SqlBulkCopy((SqlConnection)db.Database.GetDbConnection(),

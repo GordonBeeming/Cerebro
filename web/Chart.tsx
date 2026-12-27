@@ -60,6 +60,7 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
   }, []);
   const [cursor, point] = useState<number | null>(null);
   const [exact, showExact] = useState(false);
+  const [dismissed, dismiss] = useState(false);
 
   const { counters, channels, samples, cacheRates } = useMemo(() => {
     const ids = new Set(
@@ -276,10 +277,14 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
         <button
           className="rate"
           data-rate={shown}
+          data-dismissed={dismissed}
+          onPointerEnter={() => dismiss(false)}
+          onFocus={() => dismiss(false)}
           aria-label={label}
           onKeyDown={(e) => {
             if (e.key === "Escape") {
               showExact(false);
+              dismiss(true);
               e.currentTarget.blur();
             }
           }}

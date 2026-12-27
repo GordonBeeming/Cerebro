@@ -113,5 +113,51 @@ test("Claude usage floor survives 24h eviction, compaction and collector restart
   const d = await hook("PostToolUse", 90);
   assert.equal(d.runStarted, start + 49);
   assert.equal(d.tokens, 100);
-  assert.equal(d.baseline, true);
+  assert.equal(d.baseline, undefined);
+  await stop();
+  // The old alternate-account collector missed all usage. Some new calls
+  // arrived during downtime, and the transcript is only present on resume.
+  const altDir = join(home, ".claude-accounts", "secondary", "projects");
+  mkdirSync(altDir, { recursive: true });
+  const late = join(altDir, "session.jsonl");
+  db.prepare("delete from active").run();
+  db.prepare("delete from events").run();
+  appendEvent(db, {
+    ...data,
+    transcript: late,
+    event: "SessionStart",
+    occurredAt: start,
+  });
+  db.prepare(
+    "UPDATE collector_upgrades SET at_ms=? WHERE name='claude-accounts'",
+  ).run((start + 20) * 1000);
+  worker = launch();
+  data.transcript = late;
+  const missing = await hook("UserPromptSubmit", 30);
+  assert.equal(missing.tokens, undefined);
+  await stop();
+  writeFileSync(late, line("old", 5) + line("new", 60));
+  stageHook(db, {
+    ...data,
+    event: "PostToolUse",
+    key: "after",
+    occurredAt: start + 80,
+  });
+  worker = launch();
+  const after = JSON.parse(
+    (
+      await until(() =>
+        db.prepare("SELECT payload FROM events WHERE id='after'").get(),
+      )
+    ).payload,
+  );
+  const base = db
+    .prepare(
+      "select payload from events where json_extract(payload,'$.baseline')=1",
+    )
+    .all();
+  assert.equal(base.length, 1);
+  assert.equal(JSON.parse(base[0].payload).tokens, 50);
+  assert.equal(after.tokens, 100);
+  assert.equal(after.baseline, undefined);
 });
