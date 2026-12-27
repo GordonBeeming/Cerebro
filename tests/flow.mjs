@@ -562,6 +562,7 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
   assert.equal(refreshed.contextTokens, null);
   assert.equal(refreshed.updated, closed.updated);
   assert.equal(refreshed.ended, 1);
+  assert(!(await state()).events.some((e) => e.detail.includes("Metadata")));
   const baseline = {
     ...usage,
     session: "recovered",

@@ -127,7 +127,7 @@ sealed class Store(CerebroDbContext db)
                     }).ToListAsync(ct),
                 recent = await seconds.Where(u => !u.Ended && u.Second >= now - RecentUsageSeconds + 1)
                     .Select(u => new { u.Agent, u.Source, u.Session, u.Second, u.Tokens, u.Fresh, u.Cache }).ToListAsync(ct),
-                events = await db.Events.Where(e => e.Owner == owner && e.Kind != "quota")
+                events = await db.Events.Where(e => e.Owner == owner && e.Kind != "quota" && e.Kind != "metadata")
                     .OrderByDescending(e => e.Sequence).Take(100)
                     .Select(e => new { e.Ticket, e.Kind, e.Detail, e.Time }).ToListAsync(ct)
             };
@@ -156,7 +156,9 @@ sealed class Store(CerebroDbContext db)
             if (now <= 0 || now > received + 60) throw new ArgumentException("Invalid event time.");
             var workspace = await WorkspaceAsync(owner, ct);
             var (id, detail) = await ApplyChangeAsync(workspace, c, now, ct);
-            db.Add(new EventRow { Owner = owner, Key = key, Ticket = id, Kind = c.Kind, Detail = detail, Time = now });
+            // Keep the retry key without displacing real work in the activity feed.
+            var kind = c.Kind == "session" && c.Event == "Metadata" ? "metadata" : c.Kind;
+            db.Add(new EventRow { Owner = owner, Key = key, Ticket = id, Kind = kind, Detail = detail, Time = now });
             return id;
         }, ct);
 

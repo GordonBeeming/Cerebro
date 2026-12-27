@@ -341,8 +341,7 @@ function scan() {
           key: randomUUID(),
           occurredAt: epochSeconds(),
           event:
-            report.baseline ||
-            (!row.data.discovered && report.tokens === row.sent)
+            event === "Usage" && (report.baseline || report.tokens === row.sent)
               ? "Metadata"
               : event,
         });
