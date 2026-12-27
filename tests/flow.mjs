@@ -544,6 +544,24 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
   );
   assert.equal(resumed.started, run.started);
   assert.equal(resumed.runStarted, opened + 10);
+  await post({ ...usage, event: "SessionEnd", ended: true });
+  const closed = (await state()).sessions.find(
+    (s) => s.session === run.session,
+  );
+  await post({
+    ...run,
+    event: "Metadata",
+    model: "claude-opus-5-6",
+    occurredAt: closed.updated + 1,
+  });
+  const refreshed = (await state()).sessions.find(
+    (s) => s.session === run.session,
+  );
+  assert.equal(refreshed.model, "claude-opus-5-6");
+  assert.equal(refreshed.contextWindow, null);
+  assert.equal(refreshed.contextTokens, null);
+  assert.equal(refreshed.updated, closed.updated);
+  assert.equal(refreshed.ended, 1);
   const baseline = {
     ...usage,
     session: "recovered",

@@ -349,29 +349,27 @@ sealed class Store(CerebroDbContext db)
         s.CacheReadTokens = cacheRead;
         if (c.RunStarted is long confirmedRun && confirmedRun > (s.RunStarted ?? 0))
             s.RunStarted = confirmedRun;
-        if (now >= s.Updated && c.Event == "Metadata")
+        if (now >= s.Updated)
         {
+            var model = Field(c.Model);
+            if (model != null && model != s.Model) s.ContextTokens = s.ContextWindow = null;
+            s.Model = model ?? s.Model;
             s.ContextTokens = c.ContextTokens ?? s.ContextTokens;
             s.ContextWindow = c.ContextWindow ?? s.ContextWindow;
-        }
-        if (now >= s.Updated && c.Event != "Metadata")
-        {
-            var run = c.RunStarted ?? (c.Event == "SessionStart" ? now : (long?)null);
-            if (run.HasValue && run > (s.RunStarted ?? 0)) s.RunStarted = run;
-            s.Updated = now;
-            s.Ended = ended;
-            s.Event = Field(c.Event);
-            s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
-            if (c.Model != null && c.Model != s.Model) s.ContextTokens = s.ContextWindow = null;
-            s.Model = Field(c.Model) ?? s.Model;
             s.Branch = Field(c.Branch) ?? s.Branch;
-            s.TurnId = Field(c.TurnId) ?? s.TurnId;
+            s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
             s.ParentId = Field(c.ParentId) ?? s.ParentId;
-            s.Attention = attention;
-            s.AttentionSince = attentionSince;
-            s.ContextTokens = c.ContextTokens ?? s.ContextTokens;
-            s.ContextWindow = c.ContextWindow ?? s.ContextWindow;
-            if (c.Summary != null) s.Summary = Required(c.Summary, 240);
+            if (c.Event != "Metadata")
+            {
+                if (c.RunStarted == null && c.Event == "SessionStart") s.RunStarted = now;
+                s.Updated = now;
+                s.Ended = ended;
+                s.Event = Field(c.Event);
+                s.TurnId = Field(c.TurnId) ?? s.TurnId;
+                s.Attention = attention;
+                s.AttentionSince = attentionSince;
+                if (c.Summary != null) s.Summary = Required(c.Summary, 240);
+            }
         }
         var delta = c.Baseline || (first && c.Event is "SessionStart" or "Resume") ? 0 : tokenDelta;
         if (first && c.History is { } history && (history.Count > 0 || c.Event == "SessionEnd"))
