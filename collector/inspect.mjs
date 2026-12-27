@@ -8,7 +8,7 @@ import {
   readdirSync,
   existsSync,
 } from "node:fs";
-import { join, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
 
@@ -117,8 +117,23 @@ function findGrok(session, home) {
     if (existsSync(f)) return f;
   }
 }
+// Check the resolved path, not the hook-supplied path. In particular,
+// accepting an account must not turn its entire configuration into input.
+function isClaudeTranscript(real, home, session) {
+  const parts = relative(realpathSync(home), real).split(sep);
+  if (parts.at(-1) !== session + ".jsonl" || !statSync(real).isFile())
+    return false;
+  if (parts[0] === ".claude-accounts" && parts[1] && parts[2] === "projects")
+    return true;
+  // Resolve the explicitly configured default root too. A symlink inside
+  // projects cannot escape that root, even if projects itself is a symlink.
+  const projects = join(home, ".claude", "projects");
+  return existsSync(projects) && real.startsWith(realpathSync(projects) + sep);
+}
+
 export function inspect(data, state, home = homedir()) {
-  const { agent, session, path } = data;
+  const { agent, session, path, usageSince } = data;
+  const since = agent === "Claude" ? validStarted(usageSince) : undefined;
   if (!state.checked) {
     state.checked = true;
     try {
@@ -167,7 +182,11 @@ export function inspect(data, state, home = homedir()) {
   }
   if (file && folder && existsSync(file)) {
     const real = realpathSync(file);
-    if (!real.startsWith(realpathSync(join(home, folder)) + sep))
+    if (
+      agent === "Claude"
+        ? !isClaudeTranscript(real, home, session)
+        : !real.startsWith(realpathSync(join(home, folder)) + sep)
+    )
       throw Error("Unexpected usage path");
     if (agent === "Grok") {
       const usage = JSON.parse(readFileSync(real, "utf8"));
@@ -178,9 +197,10 @@ export function inspect(data, state, home = homedir()) {
       }
     } else if (real.endsWith(".jsonl")) {
       const size = statSync(real).size;
-      if (state.file !== real || size < state.offset)
+      if (state.file !== real || size < state.offset || state.since !== since)
         Object.assign(state, {
           file: real,
+          since,
           offset: 0,
           skippingRecord: false,
           seen: new Map(),
@@ -310,6 +330,11 @@ export function inspect(data, state, home = homedir()) {
               r.message?.usage &&
               r.message.id
             ) {
+              // A resumed transcript contains older turns. The counter floor
+              // stays fixed across resumes, unlike the displayed run start.
+              const at = transcriptStarted(r.timestamp);
+              if (since !== undefined && at !== undefined && at < since)
+                continue;
               const u = r.message.usage;
               const previous = state.seen.get(r.message.id);
               const cached = tokenCount(u.cache_read_input_tokens);
@@ -329,6 +354,9 @@ export function inspect(data, state, home = homedir()) {
                 count,
                 cached: cached ?? previous?.cached,
               });
+              // This is one request, not the sum of the conversation. Models
+              // can have different limits, so use only a reported denominator.
+              state.contextTokens = count;
               state.model = r.message.model;
             }
             const minute = Math.floor(Date.parse(r.timestamp) / 60000);
@@ -354,14 +382,14 @@ export function inspect(data, state, home = homedir()) {
       ([m]) => Number(m) >= Math.floor(Date.now() / 60000) - 59,
     ),
   );
-  const { discovered, ...report } = data;
+  const { discovered, usageSince: _since, ...report } = data;
   return {
     ...report,
     started: validStarted(state.started) ?? validStarted(data.started),
     cacheReadTokens: state.cacheReadTokens ?? tokenCount(data.cacheReadTokens),
     contextTokens: state.contextTokens ?? tokenCount(data.contextTokens),
     contextWindow:
-      state.contextTokens !== undefined
+      agent === "Codex" && state.contextTokens !== undefined
         ? state.contextWindow
         : contextSize(data.contextWindow),
     history,

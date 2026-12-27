@@ -20,7 +20,10 @@ export function registration(agent, event, h) {
     source,
     conversationId,
     path: h.cwd ?? h.workspacePaths?.[0] ?? h.workspace_path ?? process.cwd(),
-    event,
+    event:
+      agent === "Claude" && event === "SessionStart" && h.source === "compact"
+        ? "Compact"
+        : event,
     ended: event === "SessionEnd",
     model: typeof h.model === "string" ? h.model : h.model?.id,
     turnId: h.turn_id ?? h.turnId,

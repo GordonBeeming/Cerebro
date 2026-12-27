@@ -1,4 +1,4 @@
-import { apiFetch } from "./auth";
+import { apiFetch } from "./auth.ts";
 export const stages = ["New", "Building", "Merging", "Done"];
 export const agents = ["Claude", "Codex", "Antigravity", "Grok"];
 export const colors = ["#c35426", "#0e7490", "#7650c3", "#34446b"];
@@ -15,9 +15,11 @@ export type Ticket = {
   version: number;
 };
 export type Session = {
+  studioPosition?: { x: number; y: number };
   summary?: string | null;
   path: string;
   started: number;
+  runStarted?: number | null;
   conversationId: string | null;
   parentId: string | null;
   turnId: string | null;
@@ -57,6 +59,7 @@ export type State = {
     cache?: number | null;
   }[];
   samples: {
+    model?: string | null;
     second: number;
     path: string;
     ticket: number | null;
@@ -104,12 +107,7 @@ export function sessionSummary(data: State, session: Session): string {
     if (ids.length > 2) titles.push(`+${ids.length - 2} more`);
     return titles.join(" · ");
   }
-  return [
-    session.path && nameOf(session.path),
-    session.branch,
-    session.source,
-    session.parentId ? "Child session" : "Primary session",
-  ]
+  return [session.path && nameOf(session.path), session.branch]
     .filter(Boolean)
     .join(" · ");
 }

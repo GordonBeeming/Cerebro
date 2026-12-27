@@ -1,7 +1,14 @@
 import { isQuiet } from "./presence";
 import { apiFetch, signIn, signOut, token } from "./auth";
 import { describe, sessionRate, durationText } from "./sessionModel";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import {
@@ -373,8 +380,9 @@ function App() {
             <small id="cache-display-description">
               A thin violet strip below the graph shows cache reads per second
               on the same timeline with its own scale. The main graph shows a
-              30-second rolling average of tokens per second excluding cache
-              reads. Reports without a cache baseline are omitted.
+              30-second average of burn units per second, weighted by model
+              relative to Sonnet. Hover or tap the rate for raw tokens per
+              second. Cache reads are excluded.
             </small>
             {displayError && <p role="alert">{displayError}</p>}
           </section>
@@ -911,10 +919,12 @@ function Editor({
                 Project: session.path,
                 Model: session.model,
                 Branch: session.branch,
-                Started: date(session.started),
+                "Conversation started": date(session.started),
+                "Run started": date(session.runStarted ?? session.started),
                 "Last report": date(session.updated),
                 Elapsed: durationText(
-                  (session.ended ? session.updated : now) - session.started,
+                  (session.ended ? session.updated : now) -
+                    (session.runStarted ?? session.started),
                 ),
                 ...(session.attention
                   ? {
@@ -1088,4 +1098,16 @@ function Editor({
   );
 }
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+if (root) {
+  const studio = /^\/studio\/?$/.test(location.pathname);
+  const Studio = lazy(() => import("./Studio"));
+  createRoot(root).render(
+    studio ? (
+      <Suspense fallback={null}>
+        <Studio />
+      </Suspense>
+    ) : (
+      <App />
+    ),
+  );
+}

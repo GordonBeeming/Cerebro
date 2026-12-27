@@ -509,6 +509,60 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
     [cacheReadTokens, contextTokens, contextWindow],
     [30, 45, 200],
   );
+  const opened = (await state()).now - 20;
+  const run = {
+    kind: "session",
+    agent: "Claude",
+    source: "Local",
+    session: "resumed",
+    event: "SessionStart",
+    path: "/home/user",
+    started: opened - 999,
+    runStarted: opened,
+  };
+  await post(run);
+  const usage = {
+    ...run,
+    path: "/home/user/worktrees/org/repo/task",
+    repository: "/home/user/github/org/repo",
+    model: "claude-sonnet-5-6",
+    event: "Usage",
+    tokens: 400,
+    cacheReadTokens: 300,
+    contextTokens: 400,
+    contextWindow: 1000000,
+  };
+  await post(usage);
+  const measured = await state();
+  const sample = measured.samples.find((x) => x.model === usage.model);
+  assert.equal(sample.fresh, 100);
+  assert.equal(sample.cache, 300);
+  assert.equal(sample.path, usage.repository);
+  await post({ ...usage, runStarted: opened + 10, event: "SessionStart" });
+  const resumed = (await state()).sessions.find(
+    (x) => x.session === run.session,
+  );
+  assert.equal(resumed.started, run.started);
+  assert.equal(resumed.runStarted, opened + 10);
+  const baseline = {
+    ...usage,
+    session: "recovered",
+    baseline: true,
+    event: "Metadata",
+  };
+  await post({ ...run, session: "recovered" });
+  await post(baseline);
+  const recovered = await state();
+  assert.equal(
+    recovered.sessions.find((x) => x.session === "recovered").tokens,
+    400,
+  );
+  assert.equal(
+    recovered.samples
+      .filter((x) => x.model === usage.model)
+      .reduce((n, x) => n + x.tokens, 0),
+    400,
+  );
 });
 test("cloud endpoints reject anonymous and write-only dashboard access", async (t) => {
   const api = randomUUID();

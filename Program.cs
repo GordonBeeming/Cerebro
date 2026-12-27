@@ -221,6 +221,7 @@ app.MapPost("/api/v1/events", async (Change change, Store store, IHubContext<Das
     catch (Exception ex) { app.Logger.LogWarning("Refresh failed ({Type})", ex.GetType().Name); }
     return Results.Ok(new { id });
 }).RequireAuthorization("write");
+app.MapFallbackToFile("/studio", "index.html");
 app.Run();
 
 sealed class Dashboard : Hub;

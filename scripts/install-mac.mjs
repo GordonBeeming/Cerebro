@@ -41,6 +41,8 @@ mkdirSync(dest, { recursive: true, mode: 0o700 });
 for (const file of [
   "install",
   "inspect",
+  "project",
+  "claude-context",
   "launch-agent",
   "limits",
   "outbox",

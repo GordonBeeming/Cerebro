@@ -257,7 +257,7 @@ export function softenCrowded(xs: number[], ys: number[]) {
   });
 }
 
-// Use one unit throughout the display. Never substitute a gross increment
+// Never substitute a gross increment
 // for a missing cache baseline, or the scale jumps by orders of magnitude.
 export const rateSeconds = 30;
 export function perSecond(
@@ -270,4 +270,52 @@ export function perSecond(
   return timeline(agents, [], samples, rateSeconds).map(
     (rate) => (time: number) => rate(time) / rateSeconds,
   );
+}
+
+// Standard input and output USD per million tokens, equally weighted
+// relative to Sonnet ($2 + $10). Burn units are a relative index.
+// https://developers.openai.com/api/docs/pricing
+// https://platform.claude.com/docs/en/about-claude/pricing
+type ModelPrice = [RegExp, number, number];
+const sonnet: ModelPrice = [/^claude-sonnet-5-[56]$/, 2, 10];
+const prices: ModelPrice[] = [
+  sonnet,
+  [/^(?:gpt-6\.3-astra|astra|claude-fable-5-2|fable)$/, 8, 40],
+  [/^claude-opus-5-[56]$/, 4, 20],
+  [/^gpt-6\.[12]-sol$/, 2, 10],
+  [/^(?:gpt-6-luna|luna|claude-haiku-5-5)$/, 0.1, 0.5],
+];
+export function burnWeight(model: string) {
+  // A dated snapshot and an explicit context option retain the base model's rate.
+  const base = model
+    .trim()
+    .toLowerCase()
+    .replace(/(?:-\d{8}|\[1m\])+$/, "");
+  const price = prices.find(([pattern]) => pattern.test(base));
+  if (!price) return { weight: 1.25, fallback: true };
+  const [, input, output] = price;
+  return {
+    weight:
+      Math.round((input + output) * 100) /
+      Math.round((sonnet[1] + sonnet[2]) * 100),
+    fallback: false,
+  };
+}
+
+// Use one shared interpolation timeline across models, including when a
+// session switches models. Never change raw samples or the cache trace.
+export function modelRates(
+  rows: (Sample & { fresh?: number | null; model?: string | null })[],
+) {
+  const grouped = rows.map((row) => ({
+    ...row,
+    agent: row.model?.trim() || "Unknown model",
+  }));
+  const names = [...new Set(grouped.map((row) => row.agent))].sort();
+  const rates = perSecond(names, grouped);
+  return names.map((model, i) => ({
+    model,
+    ...burnWeight(model),
+    raw: rates[i],
+  }));
 }

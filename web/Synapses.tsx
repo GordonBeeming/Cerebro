@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useStudioClock } from "./studioClock";
 
 function field(width: number, height: number) {
   // Retain the sky's landmarks when the viewport changes orientation.
@@ -52,10 +53,16 @@ function field(width: number, height: number) {
 
 export default function Synapses({ power }: { power: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const elapsed = useStudioClock();
+  const studio = elapsed !== null;
+  const studioTime = useRef(elapsed);
+  const drawStudio = useRef<((time: number) => void) | null>(null);
   const activity = useRef(power);
-  useEffect(() => {
+  useLayoutEffect(() => {
     activity.current = Math.max(0, Math.min(1, power));
-  }, [power]);
+    studioTime.current = elapsed;
+    if (elapsed !== null) drawStudio.current?.(elapsed);
+  }, [elapsed, power]);
   useEffect(() => {
     const canvas = ref.current;
     const ctx = canvas?.getContext("2d");
@@ -129,6 +136,10 @@ export default function Synapses({ power }: { power: number }) {
       }
       if (!reduced.matches) frame = requestAnimationFrame(loop);
     };
+    if (studio)
+      drawStudio.current = (time) => {
+        if (w && h && !document.hidden) paint(ctx, time);
+      };
     const reset = () => {
       cancelAnimationFrame(frame);
       w = canvas.clientWidth;
@@ -144,19 +155,21 @@ export default function Synapses({ power }: { power: number }) {
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       sky = field(w, h);
       last = -Infinity;
-      loop(reduced.matches ? 0 : performance.now());
+      if (studioTime.current !== null) paint(ctx, studioTime.current);
+      else loop(reduced.matches ? 0 : performance.now());
     };
     const observer = new ResizeObserver(reset);
     observer.observe(canvas);
     document.addEventListener("visibilitychange", reset);
     reduced.addEventListener("change", reset);
     return () => {
+      drawStudio.current = null;
       observer.disconnect();
       cancelAnimationFrame(frame);
       document.removeEventListener("visibilitychange", reset);
       reduced.removeEventListener("change", reset);
     };
-  }, []);
+  }, [studio]);
   return (
     <canvas
       ref={ref}

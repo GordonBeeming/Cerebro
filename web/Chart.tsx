@@ -5,11 +5,13 @@ import {
   ribbon,
   historyTrace,
   perSecond,
+  modelRates,
   plotWindow,
   windowMinutes,
 } from "./playback";
 
 import { usePlayback } from "./usePlayback";
+import { useStudioClock } from "./studioClock";
 import { useState, useMemo, useRef, useLayoutEffect } from "react";
 import Orbs from "./Orbs";
 import { identity } from "./sessionModel";
@@ -25,6 +27,7 @@ import {
   type State,
 } from "./data";
 import "./observatory.css";
+import "./rate.css";
 
 type Props = {
   state: State;
@@ -35,6 +38,9 @@ type Props = {
 };
 const seconds = (t: number) =>
   clock(t) + ":" + String(Math.floor(t) % 60).padStart(2, "0");
+
+const precise = (value: number) =>
+  value > 0 && value < 0.01 ? "<0.01" : value.toFixed(2);
 
 export default function Chart({ state, path, open, immersive = false }: Props) {
   const element = useRef<HTMLElement>(null);
@@ -63,7 +69,7 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
       return !path || (s.ticket ? ids.has(s.ticket) : s.path === path);
     }
     const samples = state.samples.filter(visible);
-    const counters = perSecond(agents, samples);
+    const counters = modelRates(samples);
     const recent = new Map<string, State["recent"]>();
     for (const sample of state.recent ?? []) {
       const key = identity(sample);
@@ -106,10 +112,23 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
           )
         : [],
     };
-  }, [state, path]);
-  const read = (t: number) => counters.reduce((sum, rate) => sum + rate(t), 0);
+  }, [
+    state.sessions,
+    state.tickets,
+    state.links,
+    state.projects,
+    state.samples,
+    state.recent,
+    state.showCacheReads,
+    path,
+  ]);
+  const read = (t: number) =>
+    counters.reduce((sum, rate) => sum + rate.weight * rate.raw(t), 0);
+  const studio = useStudioClock() !== null;
   const { playhead, reading } = usePlayback(
-    state.snapshotAtMs === undefined ? state.now : state.snapshotAtMs / 1000,
+    studio || state.snapshotAtMs === undefined
+      ? state.now
+      : state.snapshotAtMs / 1000,
     read,
     path,
   );
@@ -168,19 +187,44 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
   const unknown = period.some((r) => r.fresh == null);
   const unavailable = unknown && !period.some((r) => r.fresh != null);
   const shown = historic ? volume : reading;
-  const label = unavailable
-    ? "Cache breakdown unavailable"
-    : shown.toFixed(2) +
-      ` tokens per second excluding cache reads · ${rateSeconds}-second average · ` +
-      seconds(stamp) +
-      " AEST" +
-      (unknown ? " · partial coverage" : "");
+  const rawRate = counters.reduce((sum, rate) => sum + rate.raw(stamp), 0);
+  const breakdown = counters.flatMap(({ model, weight, fallback, raw }) => {
+    const value = raw(stamp);
+    return value > 0
+      ? [
+          model +
+            " · " +
+            precise(value) +
+            " t/s × " +
+            weight +
+            " = " +
+            precise(weight * value) +
+            " BU/s" +
+            (fallback ? " (estimated)" : ""),
+        ]
+      : [];
+  });
+  const label =
+    seconds(stamp) +
+    " AEST · " +
+    (unavailable
+      ? "Cache breakdown unavailable"
+      : precise(shown) +
+        " burn units per second · " +
+        precise(rawRate) +
+        " raw tokens per second · excluding cache reads · " +
+        rateSeconds +
+        "-second average · " +
+        breakdown.join(" · ") +
+        (unknown ? " · partial coverage" : ""));
   const compact = unavailable
     ? "—"
-    : shown.toLocaleString("en-US", {
-        maximumFractionDigits: 1,
-        minimumFractionDigits: shown ? 1 : 0,
-      }) + (unknown ? "*" : "");
+    : shown < 1 && shown > 0
+      ? precise(shown)
+      : shown.toLocaleString("en-US", {
+          maximumFractionDigits: 1,
+          minimumFractionDigits: shown ? 1 : 0,
+        });
   return (
     <section
       className="observatory"
@@ -233,14 +277,39 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
           className="rate"
           data-rate={shown}
           aria-label={label}
-          title={label}
-          aria-pressed={exact}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              showExact(false);
+              e.currentTarget.blur();
+            }
+          }}
+          onBlur={() => showExact(false)}
+          aria-expanded={exact}
           onClick={() => showExact(!exact)}
         >
           <span aria-hidden="true">
             {(historic || exact) && !unavailable
-              ? shown.toFixed(2) + " t/s"
-              : compact}
+              ? precise(shown) + " BU/s"
+              : compact + (unavailable ? "" : " BU/s")}
+          </span>
+          <span className="burn-detail" aria-hidden="true">
+            {unavailable ? (
+              "Cache breakdown unavailable"
+            ) : (
+              <>
+                <strong>
+                  {precise(volume)} BU/s · {precise(rawRate)} raw t/s
+                </strong>
+                {breakdown.map((line, i) => (
+                  <span key={i}>{line}</span>
+                ))}
+                <span>Burn units are relative to Sonnet at 1×.</span>
+                <span>
+                  {rateSeconds}s average · excludes cache reads
+                  {unknown ? " · Some reports lack cache data" : ""}
+                </span>
+              </>
+            )}
           </span>
         </button>
       </div>
@@ -399,9 +468,7 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
         min={0}
         max={width}
         value={Math.round(x(position(stamp)))}
-        aria-valuetext={
-          seconds(stamp) + " AEST, " + volume + " tokens per minute"
-        }
+        aria-valuetext={label}
         onChange={(e) => point(timeAt(Number(e.target.value) / width))}
         onBlur={() => point(null)}
         onKeyDown={(e) => {

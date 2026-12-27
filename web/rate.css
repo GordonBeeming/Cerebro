@@ -1,0 +1,31 @@
+.reading .burn-detail {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  max-width: 94vw;
+  width: max-content;
+  padding: 11px 14px;
+  gap: 3px;
+  border-left: 2px solid var(--ice);
+  border-radius: 3px 12px 12px 3px;
+  background: #051120f2;
+  font: 11px/1.55 var(--mono);
+  color: #bad5ee;
+  text-align: left;
+  white-space: normal;
+  letter-spacing: normal;
+  pointer-events: none;
+}
+.burn-detail strong {
+  color: var(--ice);
+}
+.reading .rate[aria-expanded="true"] .burn-detail,
+.reading .rate:focus-visible .burn-detail {
+  display: grid;
+}
+@media (hover: hover) {
+  .reading .rate:hover .burn-detail {
+    display: grid;
+  }
+}
