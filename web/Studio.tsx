@@ -31,15 +31,23 @@ import "./studio.css";
 
 const storage = "cerebro:studio:1";
 function restore() {
-  try {
-    const hash = location.hash.slice(1);
-    const saved = hash
-      ? decodeURIComponent(hash)
-      : localStorage.getItem(storage);
-    return saved ? loadScene(saved) : initialScene();
-  } catch {
-    return initialScene();
+  if (location.hash) {
+    try {
+      return {
+        scene: loadScene(decodeURIComponent(location.hash.slice(1))),
+        shared: true,
+      };
+    } catch {
+      /* An invalid link must not replace the local scene. */
+    }
   }
+  try {
+    const saved = localStorage.getItem(storage);
+    if (saved) return { scene: loadScene(saved), shared: false };
+  } catch {
+    /* Storage may be disabled. */
+  }
+  return { scene: initialScene(), shared: false };
 }
 function NumberField({
   label,
@@ -56,6 +64,7 @@ function NumberField({
   min?: number;
   step?: number;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <label>
       {label}
@@ -66,16 +75,18 @@ function NumberField({
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={draft ?? value}
         onFocus={(e) => e.target.select()}
-        onChange={(e) =>
-          change(
-            Math.min(
-              max,
-              Math.max(min, Math.round(e.target.valueAsNumber || 0)),
-            ),
-          )
-        }
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const n = e.target.valueAsNumber;
+          if (draft !== null && Number.isFinite(n))
+            change(Math.min(max, Math.max(min, Math.round(n))));
+          setDraft(null);
+        }}
       />
     </label>
   );
@@ -106,8 +117,25 @@ function Pick({
 }
 const named = (b: Body) => b.model.replace(/^gpt-[\d.]+-|^claude-/, "");
 export default function Studio() {
-  const [scene, set] = useState<Scene>(restore);
-  const shared = useRef(Boolean(location.hash));
+  const [initial] = useState(restore);
+  const [scene, set] = useState<Scene>(initial.scene);
+  const shared = useRef(initial.shared);
+  useEffect(() => {
+    const load = () => {
+      const next = restore();
+      shared.current = next.shared;
+      play(false);
+      seek(next.scene.frame);
+      set(next.scene);
+      select(next.scene.bodies[0]?.id ?? 0);
+      hide(false);
+      show("Session");
+      if (location.hash && !next.shared)
+        notify("Invalid link. Local scene restored.");
+    };
+    window.addEventListener("hashchange", load);
+    return () => window.removeEventListener("hashchange", load);
+  }, []);
   useEffect(() => {
     document.title = "Cerebro · Scene studio";
   }, []);

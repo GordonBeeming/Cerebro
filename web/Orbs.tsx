@@ -394,7 +394,7 @@ export default function Orbs({
       last = -Infinity;
     function draw(ms: number) {
       if (!studio && !reduced.matches) frame = requestAnimationFrame(draw);
-      if (document.hidden || ms - last < 28) return;
+      if (document.hidden || (!studio && ms - last < 28)) return;
       const dt = Math.min(0.1, (ms - last) / 1000);
       last = ms;
       const t = live.current.studioTime ?? (reduced.matches ? 0 : ms / 1000);
