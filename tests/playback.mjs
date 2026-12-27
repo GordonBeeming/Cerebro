@@ -233,3 +233,64 @@ test("cache reads never flow into the main t/s calculation", async () => {
   assert.equal(read(t - 5), 8.5);
   assert.equal(read(t + 30), 0);
 });
+
+test("five Astra or Fable sessions outweigh twenty Luna at equal raw rates", async () => {
+  const { modelRates } = await import("../web/playback.ts");
+  const rows = (n, model) =>
+    Array.from({ length: n }, () => ({
+      agent: "Codex",
+      model,
+      second: t,
+      fresh: 30,
+      tokens: 500000,
+    }));
+  for (const model of ["gpt-6.3-astra", "claude-fable-5-2"]) {
+    const heavy = rows(5, model);
+    const [a] = modelRates(heavy),
+      [b] = modelRates(rows(20, "gpt-6-luna"));
+    assert.equal(a.raw(t) * a.weight, 20);
+    assert.equal(b.raw(t) * b.weight, 1);
+    assert.equal(a.raw(t - 5) * a.weight, 10);
+    assert.equal(a.raw(t + 30), 0);
+    assert.equal(a.raw(t), 5);
+    assert.equal(heavy[0].tokens, 500000);
+    assert.equal(heavy[0].fresh, 30);
+  }
+});
+
+test("standard input and output blend relative to Sonnet, with explicit fallback", async () => {
+  const { burnWeight } = await import("../web/playback.ts");
+  for (const [model, weight] of [
+    ["ASTRA", 4],
+    ["gpt-6.3-astra-20261228", 4],
+    ["claude-fable-5-2[1m]", 4],
+    ["claude-opus-5-6-20261003[1M]", 2],
+    ["claude-fable-5-2", 4],
+    ["claude-opus-5-5", 2],
+    ["claude-opus-5-6", 2],
+    ["claude-sonnet-5-6", 1],
+    ["claude-sonnet-5-5", 1],
+    ["gpt-6.1-sol", 1],
+    ["gpt-6.2-sol", 1],
+    ["gpt-6-luna", 0.05],
+    ["claude-haiku-5-5", 0.05],
+  ])
+    assert.deepEqual(burnWeight(model), { weight, fallback: false });
+  assert.deepEqual(burnWeight("other"), { weight: 1.25, fallback: true });
+});
+
+test("weights apply per sample before blending, with missing models at 1.25x and missing cache measurements omitted", async () => {
+  const { modelRates } = await import("../web/playback.ts");
+  const sample = { agent: "Codex", second: t, tokens: 5000, fresh: 30 };
+  const models = modelRates([
+    sample,
+    { ...sample, model: null },
+    { ...sample, model: "Astra" },
+    { ...sample, model: "astra", fresh: null },
+    { ...sample, model: "luna", second: t + 1 },
+  ]);
+  const read = (time) => models.reduce((n, r) => n + r.raw(time) * r.weight, 0);
+  assert.equal(read(t), 6.5);
+  assert.equal(read(t + 1), 6.55);
+  assert.equal(read(t + 30), 0.05);
+});

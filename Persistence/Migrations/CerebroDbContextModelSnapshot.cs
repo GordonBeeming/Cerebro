@@ -15,7 +15,7 @@ partial class CerebroDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221080221_MarkLegacyImport";
+    public override string LastMigrationId => "20261227173116_SessionTelemetry";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -256,6 +256,9 @@ partial class CerebroDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("Measured")
                     .HasColumnType("bit");
 
+                b.Property<long?>("MetadataAt")
+                    .HasColumnType("bigint");
+
                 b.Property<string>("Model")
                     .HasColumnType("nvarchar(max)")
                     .UseCollation("Latin1_General_100_BIN2");
@@ -269,6 +272,9 @@ partial class CerebroDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(512)
                     .HasColumnType("nvarchar(512)")
                     .UseCollation("Latin1_General_100_BIN2");
+
+                b.Property<long?>("RunStarted")
+                    .HasColumnType("bigint");
 
                 b.Property<long>("Started")
                     .HasColumnType("bigint");
@@ -402,6 +408,12 @@ partial class CerebroDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("nvarchar(120)")
                     .UseCollation("Latin1_General_100_BIN2");
 
+                b.Property<string>("Model")
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)")
+                    .HasDefaultValue("")
+                    .UseCollation("Latin1_General_100_BIN2");
+
                 b.Property<long?>("Cache")
                     .HasColumnType("bigint");
 
@@ -411,7 +423,9 @@ partial class CerebroDbContextModelSnapshot : ModelSnapshot
                 b.Property<long>("Tokens")
                     .HasColumnType("bigint");
 
-                b.HasKey("Owner", "Second", "Agent", "Source", "Session");
+                var key = b.HasKey("Owner", "Second", "Agent", "Source", "Session", "Model");
+
+                SqlServerKeyBuilderExtensions.IsClustered(key, false);
 
                 b.ToTable("UsageSamples");
             });

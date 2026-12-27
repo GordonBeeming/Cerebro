@@ -9,7 +9,7 @@ record Change(string Kind, string Key, int Ticket = 0, string? Title = null, str
     string? Branch = null, string? TurnId = null, string? Event = null, string? ParentId = null, Quota[]? Limits = null,
     Dictionary<long, long>? History = null, long? Started = null, long? CacheReadTokens = null,
     long? ContextTokens = null, long? ContextWindow = null, bool? ShowCacheReads = null, string? Summary = null,
-    long? OccurredAt = null);
+    long? OccurredAt = null, long? RunStarted = null, string? Repository = null, bool Baseline = false);
 
 sealed class Store(CerebroDbContext db)
 {
@@ -59,6 +59,7 @@ sealed class Store(CerebroDbContext db)
                           select new
                           {
                               u.Second,
+                              u.Model,
                               u.Agent,
                               u.Session,
                               u.Source,
@@ -93,6 +94,7 @@ sealed class Store(CerebroDbContext db)
                     s.Updated,
                     ended = s.Ended ? 1 : 0,
                     s.Started,
+                    s.RunStarted,
                     s.Path,
                     s.ConversationId,
                     s.Model,
@@ -111,10 +113,11 @@ sealed class Store(CerebroDbContext db)
                 links = await db.SessionLinks.Where(l => l.Owner == owner).OrderBy(l => l.Sequence)
                     .Select(l => new { l.Agent, l.Source, l.Session, l.Ticket }).ToListAsync(ct),
                 usage = await minutes.ToListAsync(ct),
-                samples = await seconds.GroupBy(u => new { u.Second, u.Agent, u.Ticket, u.Path })
+                samples = await seconds.GroupBy(u => new { u.Second, u.Agent, u.Model, u.Ticket, u.Path })
                     .Select(g => new
                     {
                         g.Key.Second,
+                        g.Key.Model,
                         g.Key.Agent,
                         g.Key.Ticket,
                         g.Key.Path,
@@ -124,7 +127,7 @@ sealed class Store(CerebroDbContext db)
                     }).ToListAsync(ct),
                 recent = await seconds.Where(u => !u.Ended && u.Second >= now - RecentUsageSeconds + 1)
                     .Select(u => new { u.Agent, u.Source, u.Session, u.Second, u.Tokens, u.Fresh, u.Cache }).ToListAsync(ct),
-                events = await db.Events.Where(e => e.Owner == owner && e.Kind != "quota")
+                events = await db.Events.Where(e => e.Owner == owner && e.Kind != "quota" && e.Kind != "metadata")
                     .OrderByDescending(e => e.Sequence).Take(100)
                     .Select(e => new { e.Ticket, e.Kind, e.Detail, e.Time }).ToListAsync(ct)
             };
@@ -153,7 +156,9 @@ sealed class Store(CerebroDbContext db)
             if (now <= 0 || now > received + 60) throw new ArgumentException("Invalid event time.");
             var workspace = await WorkspaceAsync(owner, ct);
             var (id, detail) = await ApplyChangeAsync(workspace, c, now, ct);
-            db.Add(new EventRow { Owner = owner, Key = key, Ticket = id, Kind = c.Kind, Detail = detail, Time = now });
+            // Keep the retry key without displacing real work in the activity feed.
+            var kind = c.Kind == "session" && c.Event == "Metadata" ? "metadata" : c.Kind;
+            db.Add(new EventRow { Owner = owner, Key = key, Ticket = id, Kind = kind, Detail = detail, Time = now });
             return id;
         }, ct);
 
@@ -212,7 +217,7 @@ sealed class Store(CerebroDbContext db)
         }
         if (c.Kind == "create")
         {
-            var path = ResolveProject(owner, ProjectPath(c.Path), projects);
+            var path = ResolveProject(owner, ProjectPath(c.Path), projects, c.Repository);
             if (await db.Tickets.CountAsync(t => t.Owner == owner, ct) >= 2000)
                 throw new Conflict("Workspace limit reached.");
             var status = ValidateStatus(c.Status ?? "New", Workflow(path));
@@ -256,9 +261,20 @@ sealed class Store(CerebroDbContext db)
         return db.Add(new ProjectRow { Owner = owner, Path = path }).Entity;
     }
 
-    string ResolveProject(string owner, string path, List<ProjectRow> projects) =>
-        (projects.FirstOrDefault(p => p.Path != "" && (path == p.Path || path.StartsWith(p.Path + "/", StringComparison.Ordinal)))
+    string ResolveProject(string owner, string path, List<ProjectRow> projects, string? repository = null, string? existingPath = null)
+    {
+        if (repository != null)
+        {
+            var root = ProjectPath(repository);
+            var specific = projects.FirstOrDefault(p => p.Workflow != null && p.Path != "" && (p.Path == path || p.Path == root || path.StartsWith(p.Path + "/", StringComparison.Ordinal) || root.StartsWith(p.Path + "/", StringComparison.Ordinal)));
+            if (specific != null) return specific.Path;
+            if (projects.Any(p => p.Path == root)) return root;
+            if (existingPath != null && projects.Count >= 100) return existingPath;
+            return AddProject(owner, root, projects).Path;
+        }
+        return (projects.FirstOrDefault(p => p.Path != "" && (path == p.Path || path.StartsWith(p.Path + "/", StringComparison.Ordinal)))
             ?? AddProject(owner, path, projects)).Path;
+    }
 
     ValueTask<SessionRow?> FindSessionAsync(string owner, Change c, CancellationToken ct) =>
         db.Sessions.FindAsync([owner, c.Agent, c.Source, Required(c.Session)], ct);
@@ -281,6 +297,7 @@ sealed class Store(CerebroDbContext db)
         var ticket = c.Ticket == 0 ? null : await db.Tickets.FindAsync([owner, c.Ticket], ct)
             ?? throw new ArgumentException("Unknown ticket.");
         var s = await FindSessionAsync(owner, c, ct);
+        if (s == null && c.Event == "Metadata") throw new ArgumentException("Unknown session.");
         var first = s == null;
         if (s == null)
         {
@@ -293,11 +310,16 @@ sealed class Store(CerebroDbContext db)
                 Agent = c.Agent,
                 Source = c.Source,
                 Session = Required(c.Session),
-                Path = ResolveProject(owner, path, await ProjectsAsync(owner, ct)),
+                Path = ResolveProject(owner, path, await ProjectsAsync(owner, ct), c.Repository),
                 Started = c.Started ?? now
             };
             db.Add(s);
         }
+        if (c.RunStarted is <= 0 || c.RunStarted > now)
+            throw new ArgumentException("Invalid run start time.");
+        var freshMetadata = now >= (s.MetadataAt ?? s.Updated);
+        if (!first && freshMetadata && c.Repository != null && s.Path != c.Repository)
+            s.Path = ResolveProject(owner, ProjectPath(c.Path), await ProjectsAsync(owner, ct), c.Repository, s.Path);
         if (ticket != null && !s.TicketAssigned) await LinkAsync(s, ticket.Id, ct);
         static string? Field(string? value) => value == null ? null : Required(value, 200);
         var previous = s.Tokens;
@@ -305,7 +327,7 @@ sealed class Store(CerebroDbContext db)
         if (total < previous) throw new Conflict("Session token totals must be cumulative.");
         if (c.CacheReadTokens < 0 || c.CacheReadTokens > total || c.ContextTokens < 0 || c.ContextWindow <= 0)
             throw new ArgumentException("Invalid cache or context token count.");
-        var priorCacheRead = s.CacheReadTokens;
+        var priorCacheRead = s.CacheReadTokens ?? (!s.Measured && c.Agent == "Claude" && previous == 0 ? 0L : (long?)null);
         var cacheDelta = c.CacheReadTokens - priorCacheRead;
         var tokenDelta = total - previous;
         if (cacheDelta < 0 || cacheDelta > tokenDelta)
@@ -330,23 +352,35 @@ sealed class Store(CerebroDbContext db)
         s.Started = Math.Min(s.Started, c.Started ?? now);
         s.Measured |= c.Tokens.HasValue;
         s.CacheReadTokens = cacheRead;
-        if (now >= s.Updated)
+        var run = c.RunStarted ?? (c.Event == "SessionStart" ? now : (long?)null);
+        if (run > (s.RunStarted ?? 0))
+        {
+            s.RunStarted = run;
+            if (freshMetadata) s.ContextTokens = s.ContextWindow = null;
+        }
+        var reportedModel = Field(c.Model);
+        if (freshMetadata)
+        {
+            s.MetadataAt = now;
+            if (reportedModel != null && reportedModel != s.Model) s.ContextTokens = s.ContextWindow = null;
+            s.Model = reportedModel ?? s.Model;
+            s.ContextTokens = c.ContextTokens ?? s.ContextTokens;
+            s.ContextWindow = c.ContextWindow ?? s.ContextWindow;
+            s.Branch = Field(c.Branch) ?? s.Branch;
+            s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
+            s.ParentId = Field(c.ParentId) ?? s.ParentId;
+        }
+        if (now >= s.Updated && c.Event != "Metadata")
         {
             s.Updated = now;
             s.Ended = ended;
             s.Event = Field(c.Event);
-            s.ConversationId = Field(c.ConversationId) ?? s.ConversationId;
-            s.Model = Field(c.Model) ?? s.Model;
-            s.Branch = Field(c.Branch) ?? s.Branch;
             s.TurnId = Field(c.TurnId) ?? s.TurnId;
-            s.ParentId = Field(c.ParentId) ?? s.ParentId;
             s.Attention = attention;
             s.AttentionSince = attentionSince;
-            s.ContextTokens = c.ContextTokens ?? s.ContextTokens;
-            s.ContextWindow = c.ContextWindow ?? s.ContextWindow;
             if (c.Summary != null) s.Summary = Required(c.Summary, 240);
         }
-        var delta = first && c.Event is "SessionStart" or "Resume" ? 0 : tokenDelta;
+        var delta = c.Baseline || (first && c.Event is "SessionStart" or "Resume") ? 0 : tokenDelta;
         if (first && c.History is { } history && (history.Count > 0 || c.Event == "SessionEnd"))
         {
             if (history.Count > 60 || history.Values.Any(v => v < 0 || v > total) || history.Values.Sum() > total)
@@ -376,13 +410,15 @@ sealed class Store(CerebroDbContext db)
             minute.Tokens += delta;
             minute.Fresh = AddKnown(minute.Fresh, fresh);
             minute.Cache = AddKnown(minute.Cache, cacheDelta);
-            var sample = await db.UsageSamples.FindAsync([owner, now, s.Agent, s.Source, s.Session], ct)
+            var sampleModel = reportedModel ?? (freshMetadata ? s.Model : null) ?? "";
+            var sample = await db.UsageSamples.FindAsync([owner, now, s.Agent, s.Source, s.Session, sampleModel], ct)
                 ?? db.Add(new UsageSampleRow
                 {
                     Owner = owner,
                     Agent = s.Agent,
                     Source = s.Source,
                     Session = s.Session,
+                    Model = sampleModel,
                     Second = now
                 }).Entity;
             sample.Tokens += delta;

@@ -37,6 +37,8 @@ sealed class SessionRow
     public long Updated { get; set; }
     public bool Ended { get; set; }
     public long Started { get; set; }
+    public long? MetadataAt { get; set; }
+    public long? RunStarted { get; set; }
     [MaxLength(512)] public required string Path { get; set; }
     public string? ConversationId { get; set; }
     public string? Model { get; set; }
@@ -83,6 +85,7 @@ sealed class UsageSampleRow
     [MaxLength(8)] public required string Source { get; set; }
     [MaxLength(120)] public required string Session { get; set; }
     public long Second { get; set; }
+    [MaxLength(200)] public string Model { get; set; } = "";
     public long Tokens { get; set; }
     public long? Fresh { get; set; }
     public long? Cache { get; set; }

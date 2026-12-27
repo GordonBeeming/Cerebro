@@ -209,6 +209,8 @@ export function replaySanitizer(db) {
   const knownAgents = ["Claude", "Codex", "Antigravity", "Grok"];
   const knownEvents = [
     "SessionStart",
+    "Metadata",
+    "Compact",
     "SessionEnd",
     "UserPromptSubmit",
     "PermissionRequest",
@@ -254,6 +256,8 @@ export function replaySanitizer(db) {
       branch: alias("branch", data.branch),
       event: knownEvents.includes(data.event) ? data.event : undefined,
       started: number(data.started),
+      runStarted: number(data.runStarted),
+      baseline: data.baseline === true,
       ended: typeof data.ended === "boolean" ? data.ended : undefined,
       tokens: number(data.tokens),
       cacheReadTokens: number(data.cacheReadTokens),
@@ -329,10 +333,10 @@ export function forwardOnlySink(db, name, send) {
   return makeSink(db, name, async (data) => {
     if (data.occurredAt < start) return;
     if (data.kind !== "session") return send(data);
-    const { history, ...event } = data;
+    const { history, usageSince, ...event } = data;
     const id = identity(data);
     let base = lookup.get(name, id);
-    if (!base && data.started < start && data.tokens != null) {
+    if (!base && (usageSince ?? data.started) < start && data.tokens != null) {
       remember.run(
         name,
         id,

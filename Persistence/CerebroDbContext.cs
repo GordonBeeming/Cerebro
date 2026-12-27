@@ -34,7 +34,8 @@ sealed class CerebroDbContext(DbContextOptions<CerebroDbContext> options) : DbCo
         model.Entity<SessionLinkRow>().HasOne<SessionRow>().WithMany()
             .HasForeignKey(x => new { x.Owner, x.Agent, x.Source, x.Session });
         model.Entity<UsageRow>().HasKey(x => new { x.Owner, x.Minute, x.Agent, x.Source, x.Session });
-        model.Entity<UsageSampleRow>().HasKey(x => new { x.Owner, x.Second, x.Agent, x.Source, x.Session });
+        model.Entity<UsageSampleRow>().Property(x => x.Model).HasDefaultValue("").ValueGeneratedNever();
+        model.Entity<UsageSampleRow>().HasKey(x => new { x.Owner, x.Second, x.Agent, x.Source, x.Session, x.Model }).IsClustered(false);
         model.Entity<EventRow>().HasKey(x => new { x.Owner, x.Key });
         model.Entity<EventRow>().Property(x => x.Sequence).UseIdentityColumn();
         model.Entity<EventRow>().HasIndex(x => new { x.Owner, x.Sequence });

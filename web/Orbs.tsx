@@ -1,3 +1,4 @@
+import { useStudioClock } from "./studioClock";
 import {
   useState,
   useEffect,
@@ -277,7 +278,14 @@ export function body(
       r,
       0,
       tau,
-      (a) => 0.9 + orbitDrift(a, now - item.s.started, item.seed, 1),
+      (a) =>
+        0.9 +
+        orbitDrift(
+          a,
+          now - (item.s.runStarted ?? item.s.started),
+          item.seed,
+          1,
+        ),
     );
     g.setLineDash([]);
   }
@@ -286,7 +294,8 @@ export function body(
     g.lineWidth = 2;
     g.globalAlpha = 0.76 + 0.22 * sin(t * 3);
     const alertRim = (a: number) =>
-      1.12 + orbitDrift(a, now - item.s.started, item.seed, 2);
+      1.12 +
+      orbitDrift(a, now - (item.s.runStarted ?? item.s.started), item.seed, 2);
     traceArc(g, r, 0, tau, alertRim);
     halo(g, 0, -r * alertRim(-PI / 2), 15, 38, 1);
   }
@@ -306,6 +315,8 @@ export default function Orbs({
   width,
   height,
 }: Props) {
+  const studioTime = useStudioClock();
+  const studio = studioTime !== null;
   const [hover, setHover] = useState<{ id: string; right: boolean }>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -339,12 +350,12 @@ export default function Orbs({
   // Keep every button mounted throughout its lifetime, including the render
   // immediately before the animation loop detects a departure.
   const [retained, setRetained] = useState<Body[]>([]);
-  const live = useRef({ items, playhead, openIds });
+  const live = useRef({ items, playhead, openIds, studioTime });
   const refresh = useRef(() => {});
   useEffect(() => {
-    live.current = { items, playhead, openIds };
+    live.current = { items, playhead, openIds, studioTime };
     refresh.current();
-  }, [items, playhead, openIds]);
+  }, [items, playhead, openIds, studioTime]);
   useEffect(() => {
     const node = canvas.current;
     const context = node?.getContext("2d");
@@ -382,13 +393,17 @@ export default function Orbs({
     let frame = 0,
       last = -Infinity;
     function draw(ms: number) {
-      if (!reduced.matches) frame = requestAnimationFrame(draw);
-      if (document.hidden || ms - last < 28) return;
+      if (!studio && !reduced.matches) frame = requestAnimationFrame(draw);
+      if (document.hidden || (!studio && ms - last < 28)) return;
       const dt = Math.min(0.1, (ms - last) / 1000);
       last = ms;
-      const t = reduced.matches ? 0 : ms / 1000;
+      const t = live.current.studioTime ?? (reduced.matches ? 0 : ms / 1000);
       const { items: current, playhead } = live.current;
       const now = playhead + delay;
+      if (studio) {
+        memory.clear();
+        motion.clear();
+      }
       const active = new Set(current.map((v) => v.id));
       for (const item of current) {
         const old = memory.get(item.id);
@@ -437,7 +452,7 @@ export default function Orbs({
       const mature = items.filter((item) => {
         const life = memory.get(item.id)?.life;
         if (!life) return false;
-        const alpha = reduced.matches ? 1 : opacity(life, now);
+        const alpha = studio || reduced.matches ? 1 : opacity(life, now);
         visible.set(item.id, alpha);
         const f = item.parent ? progress(life, now) : 1;
         separate.set(item.id, reduced.matches && f > 0 ? 1 : f);
@@ -450,7 +465,12 @@ export default function Orbs({
         mature.map((item) => [item.id, item.parent]),
       );
       if (prior !== signature) {
-        field.positions = positions = layout(mature, width, height, positions);
+        field.positions = positions = layout(
+          mature,
+          width,
+          height,
+          studio ? [] : positions,
+        );
         prior = signature;
       }
       const children = new Map<string, Body[]>();
@@ -463,7 +483,7 @@ export default function Orbs({
         children.set(item.parent, siblings);
       }
       for (const id of motion.keys()) if (!lookup.has(id)) motion.delete(id);
-      const ease = reduced.matches ? 1 : 1 - Math.exp(-dt * 0.72);
+      const ease = studio || reduced.matches ? 1 : 1 - Math.exp(-dt * 0.72);
       for (const p of positions) {
         const item = lookup.get(p.id),
           signal = signals.get(p.id);
@@ -499,7 +519,10 @@ export default function Orbs({
             ? 0
             : 1 - (visible.get(item.id) ?? 1),
         );
-        const elapsed = Math.max(0, playhead + delay - item.s.started);
+        const elapsed = Math.max(
+          0,
+          playhead + delay - (item.s.runStarted ?? item.s.started),
+        );
         m.x +=
           (p.x + drift.x + wander * sin(elapsed * 0.39 + phase) - m.x) * ease;
         m.y +=
@@ -521,6 +544,18 @@ export default function Orbs({
         m.pace += (hz - m.pace) * (1 - Math.exp(-dt * 2));
         m.gain += ((hz ? 1 : 0) - m.gain) * (1 - Math.exp(-dt * 3));
         m.beat = (m.beat + m.pace * dt) % 1;
+        if (studio) {
+          const pos = item.s.studioPosition;
+          if (pos) {
+            m.x = pos.x * width;
+            m.y = pos.y * height;
+          }
+          m.spin =
+            phase +
+            t * (item.s.source === "Cloud" ? -1 : 1) * 1.8 * signal.energy;
+          m.beat = (t * hz) % 1;
+          m.gain = hz ? 1 : 0;
+        }
         motion.set(p.id, m);
         if (button) {
           button.dataset.state = quietNow ? "quiet" : "active";
@@ -638,7 +673,7 @@ export default function Orbs({
       draw(performance.now());
     }
     refresh.current = () => {
-      if (reduced.matches) restart();
+      if (studio || reduced.matches) restart();
     };
     reduced.addEventListener("change", restart);
     document.addEventListener("visibilitychange", restart);
@@ -649,7 +684,7 @@ export default function Orbs({
       reduced.removeEventListener("change", restart);
       document.removeEventListener("visibilitychange", restart);
     };
-  }, [width, height]);
+  }, [width, height, studio]);
   const currentIds = new Set(items.map((item) => item.id));
   const inspected = items.find((i) => i.id === hover?.id);
   function reveal(id: string, target: HTMLButtonElement) {
@@ -749,7 +784,7 @@ export function markings(
   reduced = false,
 ) {
   const { s, provider, issues } = item;
-  const elapsed = Math.max(0, playhead + delay - s.started);
+  const elapsed = Math.max(0, playhead + delay - (s.runStarted ?? s.started));
   const a = -PI / 2;
   const motionTime = reduced ? 0 : elapsed;
   const rim = (angle: number) =>
@@ -886,7 +921,10 @@ function HoverSummary({
   const { s, issues } = item;
   const children = items.filter((i) => i.parent === item.id);
   const parent = items.find((i) => i.id === item.parent);
-  const age = Math.max(0, Math.floor(playhead + delay - s.started));
+  const age = Math.max(
+    0,
+    Math.floor(playhead + delay - (s.runStarted ?? s.started)),
+  );
   const pct = windowShare(s);
   const fmt = (v: number | undefined | null) =>
     v == null ? "Unavailable" : v.toLocaleString("en-US");
@@ -905,23 +943,34 @@ function HoverSummary({
         {s.agent} · {s.model ?? "Model unknown"} · {s.source}
       </div>
       <h3>{item.summary || nameOf(s.path)}</h3>
-      <div className="orb-project">
-        {nameOf(s.path)}
-        {s.branch && " / " + s.branch}
-      </div>
+      {(s.summary?.trim() || issues.length > 0) && (
+        <div className="orb-project">
+          {nameOf(s.path)}
+          {s.branch && " / " + s.branch}
+        </div>
+      )}
       <dl>
-        <dt>Elapsed</dt>
+        <dt>Current run</dt>
         <dd>
           {durationText(age)}
           {age >= 60 ? " " + (age % 60) + "s" : ""}
         </dd>
+        {s.runStarted && s.runStarted > s.started + 1 && (
+          <>
+            <dt>Conversation age</dt>
+            <dd>{durationText(playhead + delay - s.started)}</dd>
+          </>
+        )}
         <dt>Context estimate</dt>
         <dd>{pct == null ? "Unavailable" : (pct * 100).toFixed(1) + "%"}</dd>
-        {pct != null && (
+        {s.contextTokens != null && (
           <>
-            <dt>Last request / limit</dt>
+            <dt>
+              {s.contextWindow ? "Last request / limit" : "Last request tokens"}
+            </dt>
             <dd>
-              {fmt(s.contextTokens)} / {fmt(s.contextWindow)}
+              {fmt(s.contextTokens)}
+              {s.contextWindow ? " / " + fmt(s.contextWindow) : ""}
             </dd>
           </>
         )}
@@ -937,12 +986,20 @@ function HoverSummary({
             <dd>{parent?.s.model ?? s.parentId.slice(0, 12)}</dd>
           </>
         )}
-        <dt>Active tickets</dt>
-        <dd>
-          {ticketPulse(issues).count} of {issues.length}
-        </dd>
-        <dt>Open subagents</dt>
-        <dd>{children.length}</dd>
+        {issues.length > 0 && (
+          <>
+            <dt>Active tickets</dt>
+            <dd>
+              {ticketPulse(issues).count} of {issues.length}
+            </dd>
+          </>
+        )}
+        {children.length > 0 && (
+          <>
+            <dt>Open subagents</dt>
+            <dd>{children.length}</dd>
+          </>
+        )}
       </dl>
       {s.attention && <strong>{s.attention}</strong>}
       {issues.slice(0, 3).map(({ id, stage, title, status }, i) => (
@@ -958,7 +1015,6 @@ function HoverSummary({
       {issues.length > 3 && (
         <small>Open for {issues.length - 3} more linked tickets</small>
       )}
-      {!issues.length && <small>No linked tickets</small>}
     </section>
   );
 }

@@ -69,6 +69,8 @@ if (kind === "session" && data.source === "Local") {
   data.source === "Local" &&
   ["create", "move", "link"].includes(kind)
 ) {
+  if (kind === "create")
+    data.repository = (await import("./project.mjs")).projectRoot(data.path);
   const db = openOutbox(root);
   try {
     transaction(db, () => {

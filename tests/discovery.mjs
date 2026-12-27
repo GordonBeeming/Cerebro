@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -170,7 +171,7 @@ test("Claude counts cached reads once and keeps cache writes in gross usage", (t
   );
   assert.equal(result.tokens, 110);
   assert.equal(result.cacheReadTokens, 100);
-  assert.equal(result.contextTokens, undefined);
+  assert.equal(result.contextTokens, 110);
   assert.equal(result.contextWindow, undefined);
 });
 
@@ -250,4 +251,142 @@ test("Codex resumes counting after a large image record split across polls", asy
   );
   assert.equal(inspectComplete(data, state, home).tokens, 980);
   assert.equal(inspectComplete(data, state, home).tokens, 980);
+});
+
+test("Claude alternate accounts keep conversation age, run age, and usage independent", (t) => {
+  const home = mkdtempSync(join(process.cwd(), ".cerebro-discovery-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, ".claude-accounts", "secondary", "projects", "repo");
+  mkdirSync(dir, { recursive: true });
+  const transcript = join(dir, "session.jsonl");
+  const since = Math.floor(Date.now() / 1000) - 100;
+  const record = (id, at, tokens) =>
+    JSON.stringify({
+      sessionId: "session",
+      timestamp: at ? new Date(at * 1000).toISOString() : undefined,
+      message: {
+        id,
+        model: "test",
+        usage: {
+          input_tokens: tokens,
+          cache_read_input_tokens: 20,
+          cache_creation_input_tokens: 3,
+          output_tokens: 2,
+        },
+      },
+    }) + "\n";
+  writeFileSync(
+    transcript,
+    record("old", since - 86400, 500) +
+      record("first", since, 15) +
+      record("first", since, 15),
+  );
+  const state = {};
+  const data = {
+    agent: "Claude",
+    session: "session",
+    path: home,
+    transcript,
+    usageSince: since,
+    runStarted: since,
+  };
+  const first = inspect(data, state, home);
+  assert.equal(first.started, since - 86400);
+  assert.equal(first.runStarted, since);
+  assert.equal(first.tokens, 40);
+  assert.equal(first.cacheReadTokens, 20);
+  assert.equal(first.contextTokens, 40);
+  assert.equal(first.contextWindow, undefined);
+  assert.equal("usageSince" in first, false);
+  appendFileSync(
+    transcript,
+    record("second", since + 1, 17) + record("second", since + 2, 25),
+  );
+  const resumed = inspect(
+    { ...data, runStarted: since + 1, contextWindow: 500 },
+    state,
+    home,
+  );
+  assert.equal(resumed.tokens, 90);
+  assert.equal(resumed.cacheReadTokens, 40);
+  assert.equal(resumed.contextTokens, 50);
+  assert.equal(resumed.contextWindow, 500);
+  assert.equal(resumed.runStarted, since + 1);
+  assert.equal(
+    Object.values(resumed.history).reduce((a, b) => a + b, 0),
+    90,
+  );
+  assert.equal(
+    inspect({ ...data, usageSince: since + 1 }, state, home).tokens,
+    50,
+  );
+  appendFileSync(transcript, record("third", null, 10));
+  assert.equal(inspect(data, {}, home).tokens, 125);
+});
+
+test("Claude account transcript roots reject symlink escapes and mismatched files", (t) => {
+  const home = mkdtempSync(join(process.cwd(), ".cerebro-discovery-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const root = join(home, ".claude-accounts", "secondary");
+  const dir = join(root, "projects");
+  mkdirSync(dir, { recursive: true });
+  const outside = join(root, "session.jsonl");
+  writeFileSync(outside, "{}\n");
+  const link = join(dir, "session.jsonl");
+  symlinkSync(outside, link);
+  const other = join(dir, "other.jsonl");
+  writeFileSync(other, "{}\n");
+  for (const transcript of [outside, link, other])
+    assert.throws(
+      () =>
+        inspect(
+          { agent: "Claude", session: "session", path: home, transcript },
+          {},
+          home,
+        ),
+      /Unexpected usage path/,
+    );
+});
+
+test("Claude compaction preserves the current run", () => {
+  const data = registration("Claude", "SessionStart", {
+    session_id: "test",
+    source: "compact",
+  });
+  assert.equal(data.event, "Compact");
+  assert.equal(data.source, "Local");
+  assert.equal(
+    registration("Claude", "SessionStart", {
+      session_id: "test",
+      source: "resume",
+    }).event,
+    "SessionStart",
+  );
+});
+test("Claude allows a symlinked default projects folder but rejects links outside it", (t) => {
+  const home = mkdtempSync(join(process.cwd(), ".cerebro-discovery-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, "alternate");
+  mkdirSync(dir);
+  mkdirSync(join(home, ".claude"));
+  const projects = join(home, ".claude", "projects");
+  symlinkSync(dir, projects);
+  const transcript = join(projects, "session.jsonl");
+  writeFileSync(
+    transcript,
+    JSON.stringify({
+      sessionId: "session",
+      message: { id: "one", usage: { input_tokens: 7 } },
+    }) + "\n",
+  );
+  const data = { agent: "Claude", session: "session", transcript, path: home };
+  assert.equal(inspect(data, {}, home).tokens, 7);
+  const outside = join(home, "other.jsonl");
+  writeFileSync(outside, "{}\n");
+  const escaped = join(projects, "other.jsonl");
+  symlinkSync(outside, escaped);
+  assert.throws(
+    () => inspect({ ...data, session: "other", transcript: escaped }, {}, home),
+    /Unexpected usage path/,
+  );
 });

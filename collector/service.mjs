@@ -1,3 +1,5 @@
+import { resolveRepository } from "./project.mjs";
+import { claudeContextWindow } from "./claude-context.mjs";
 import { root } from "./register.mjs";
 import { productionOrigin, push, testOrigin } from "./push.mjs";
 import { limits } from "./limits.mjs";
@@ -9,7 +11,8 @@ import {
   unlinkSync,
   statSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
+import { homedir } from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import {
   appendEvent,
@@ -30,12 +33,75 @@ const replayOrigin = process.env.CEREBRO_TEST_URL
 const db = openOutbox(root);
 process.on("exit", claimCollector(db));
 const active = new Map();
+// Rebuild run boundaries from local metadata only. Never replay the old events.
+const destination = new URL(productionOrigin()).origin;
+const hosted = !["localhost", "127.0.0.1", "[::1]"].includes(
+  new URL(destination).hostname,
+);
+const sink = hosted ? forwardOnlySink : makeSink;
+const sinkName = "destination:" + destination;
+const send = sink(db, sinkName, push);
+
+const cutover = hosted
+  ? db.prepare("SELECT started FROM cutovers WHERE sink=?").get(sinkName)
+      .started
+  : 0;
+const sessionId = ({ agent, session, source }) =>
+  createHash("sha256")
+    .update(JSON.stringify([agent, session, source]))
+    .digest("hex");
+// Only transcripts that the old single-account collector could not read
+// need an import. Never advance this boundary on a normal restart.
+db.exec(
+  "CREATE TABLE IF NOT EXISTS collector_upgrades (name TEXT PRIMARY KEY, at_ms INTEGER NOT NULL)",
+);
+db.prepare(
+  "INSERT OR IGNORE INTO collector_upgrades VALUES ('claude-accounts',?)",
+).run(Date.now());
+const accountUpgrade = db
+  .prepare("SELECT at_ms FROM collector_upgrades WHERE name='claude-accounts'")
+  .get().at_ms;
+const previouslySeen = new Map();
+for (const row of db
+  .prepare(
+    `
+  SELECT json_extract(payload,'$.agent') agent, json_extract(payload,'$.session') session,
+         json_extract(payload,'$.source') source,
+         min(case when json_extract(payload,'$.event')='SessionStart' then json_extract(payload,'$.occurredAt') end) firstRun,
+         max(case when json_extract(payload,'$.event')='SessionStart' then json_extract(payload,'$.occurredAt') end) run,
+         min(json_extract(payload,'$.usageSince')) floor,
+         max(json_extract(payload,'$.tokens')) measured
+  FROM events WHERE json_extract(payload,'$.kind')='session' GROUP BY 1,2,3`,
+  )
+  .iterate())
+  previouslySeen.set(sessionId(row), row);
+
+function restoreRun(data, prior) {
+  delete data.recovering;
+  data.runStarted ??= prior?.run ?? undefined;
+  if (data.agent !== "Claude") return;
+  // Existing cumulative counters must keep their original origin. Older
+  // releases counted the entire transcript and never stored a usage floor.
+  if (prior?.measured != null) {
+    data.usageSince = prior.floor ?? undefined;
+    return;
+  }
+  const first =
+    prior?.firstRun ?? data.usageSince ?? data.runStarted ?? data.occurredAt;
+  if (first) data.usageSince = Math.max(first, cutover);
+}
+
 let discoverAfter = 0;
 function track(data) {
-  const id = createHash("sha256")
-    .update(JSON.stringify([data.agent, data.session, data.source]))
-    .digest("hex");
+  const id = sessionId(data);
   const old = active.get(id);
+  if (data.event === "SessionStart")
+    data.runStarted = data.occurredAt ?? epochSeconds();
+  if (!old) {
+    const prior = previouslySeen.get(id);
+    restoreRun(data, prior);
+    if (prior?.repository) data.repository = prior.repository;
+  }
   return [
     id,
     {
@@ -86,11 +152,52 @@ for (const f of readdirSync(root).filter((f) => f.endsWith(".active"))) {
   unlinkSync(file);
 }
 for (const { id, state } of db.prepare("SELECT * FROM active").all()) {
-  active.set(id, { ...JSON.parse(state), state: {} });
+  const row = JSON.parse(state);
+  const prior = previouslySeen.get(id);
+  restoreRun(row.data, prior);
+  active.set(id, { ...row, state: {} });
+}
+function appendReport({ imported, ...report }) {
+  if (imported)
+    appendEvent(db, {
+      ...report,
+      ...imported,
+      history: undefined,
+      event: "Metadata",
+      baseline: true,
+      key: randomUUID(),
+    });
+  appendEvent(db, report);
 }
 function sample(row) {
+  resolveRepository(row);
   try {
-    return inspectComplete(row.data, row.state);
+    const data = row.data;
+    const importing =
+      data.agent === "Claude" &&
+      row.sent == null &&
+      data.usageSince * 1000 < accountUpgrade &&
+      data.transcript?.startsWith(join(homedir(), ".claude-accounts") + sep);
+    row.state.importBefore = importing ? accountUpgrade : undefined;
+    const report = inspectComplete(data, row.state);
+    if (data.agent === "Claude") {
+      report.usageSince = data.usageSince;
+      report.contextWindow ??= claudeContextWindow(
+        data.session,
+        report.model,
+        undefined,
+        data.runStarted,
+      );
+      if (importing && row.state.importedTokens > 0) {
+        if (row.state.importedTokens === report.tokens) report.baseline = true;
+        else
+          report.imported = {
+            tokens: row.state.importedTokens,
+            cacheReadTokens: row.state.importedCache,
+          };
+      }
+    }
+    return report;
   } catch (error) {
     if (!row.warned)
       console.warn(
@@ -99,10 +206,13 @@ function sample(row) {
         error.code ?? error.name,
       );
     row.warned = true;
-    return { ...row.data };
+    const { usageSince, ...fallback } = row.data;
+    return fallback;
   }
 }
 const metadata = ({
+  repository,
+  runStarted,
   model,
   parentId,
   ended,
@@ -111,6 +221,8 @@ const metadata = ({
   contextTokens,
   contextWindow,
 }) => ({
+  repository,
+  runStarted,
   cacheReadTokens,
   contextTokens,
   contextWindow,
@@ -161,10 +273,10 @@ function scan() {
     const report = sample(row);
     // The summary belongs to its hook event and must not be repeated by usage polls.
     delete row.data.summary;
-    row.sent = report.tokens;
+    row.sent = report.tokens ?? row.sent;
     row.reported = metadata(report);
     transaction(db, () => {
-      appendEvent(db, report);
+      appendReport(report);
       persist.run(id, storedState(row));
       db.prepare("DELETE FROM ingress WHERE seq = ?").run(hook.seq);
     });
@@ -192,10 +304,41 @@ function scan() {
   for (const [id, row] of active) {
     if (Date.now() - row.last > 86400000) {
       db.prepare("DELETE FROM active WHERE id = ?").run(id);
+      // Retain compact metadata after the 24h transcript polling window.
+      // A later hook must resume counting from the same transcript boundary.
+      previouslySeen.set(id, {
+        firstRun: row.data.usageSince,
+        floor: row.data.usageSince,
+        run: row.data.runStarted,
+        measured: row.sent,
+        repository: row.data.repository,
+      });
       active.delete(id);
       continue;
     }
-    if (row.data.ended) continue;
+    if (row.data.ended) {
+      resolveRepository(row);
+      const { agent, source, session, path, repository, runStarted } = row.data;
+      if (repository && repository !== row.reported?.repository) {
+        const next = { ...row, reported: { ...row.reported, repository } };
+        transaction(db, () => {
+          appendEvent(db, {
+            kind: "session",
+            event: "Metadata",
+            agent,
+            source,
+            session,
+            path,
+            repository,
+            runStarted,
+            ended: true,
+          });
+          persist.run(id, storedState(next));
+        });
+        active.set(id, next);
+      }
+      continue;
+    }
     const report = sample(row);
     const current = metadata(report);
     if (row.data.discovered && current.ended === undefined) continue;
@@ -209,16 +352,19 @@ function scan() {
       let event = "Usage";
       if (row.data.discovered && current.ended !== row.reported?.ended)
         event = current.ended ? "SessionEnd" : "SessionStart";
-      const next = { ...row, reported: current };
+      const next = { ...row, data: { ...row.data }, reported: current };
       if (report.tokens != null)
         next.sent = Math.max(row.sent ?? 0, report.tokens);
       transaction(db, () => {
-        appendEvent(db, {
+        appendReport({
           ...report,
           tokens: next.sent,
           key: randomUUID(),
           occurredAt: epochSeconds(),
-          event,
+          event:
+            event === "Usage" && (report.baseline || report.tokens === row.sent)
+              ? "Metadata"
+              : event,
         });
         persist.run(id, storedState(next));
       });
@@ -247,13 +393,6 @@ async function deliver(send) {
     await wait(1000);
   }
 }
-const destination = new URL(productionOrigin()).origin;
-const hosted = !["localhost", "127.0.0.1", "[::1]"].includes(
-  new URL(destination).hostname,
-);
-const sink = hosted ? forwardOnlySink : makeSink;
-const sinkName = "destination:" + destination;
-const send = sink(db, sinkName, push);
 async function startDelivery() {
   if (hosted) {
     if (!destination.startsWith("https://") || !process.env.CEREBRO_API_KEY)
