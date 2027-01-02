@@ -1,4 +1,4 @@
-import { isQuiet } from "./presence";
+import { currentAttention, isQuiet } from "./presence";
 import { apiFetch, signIn, signOut, token } from "./auth";
 import { describe, sessionRate, durationText } from "./sessionModel";
 import {
@@ -420,7 +420,10 @@ function App() {
                 .filter((s) =>
                   matches(
                     sessionSummary(data, s),
-                    ...Object.values(s),
+                    ...Object.values({
+                      ...s,
+                      attention: currentAttention(s, now),
+                    }),
                     ...(sessionTickets.get(s) ?? []).map(
                       (id) => `CB-${id} ${ticketTitles.get(id) ?? ""}`,
                     ),
@@ -446,7 +449,7 @@ function App() {
                         ? "Ended"
                         : isQuiet(s, now)
                           ? "Idle"
-                          : (s.attention ?? s.event ?? "Open")}
+                          : (currentAttention(s, now) ?? s.event ?? "Open")}
                     </span>
                     <code>{s.session}</code>
                     <span>
@@ -602,6 +605,7 @@ function Editor({
     ...Object.keys(mapping(snapshot, nearest?.path ?? "")),
   ];
   const linkedIds = session ? ticketIds(data, session) : [];
+  const attention = session && currentAttention(session, now);
   const sessionReports = session
     ? data.recent.filter((row) => sessionKey(row) === sessionKey(session))
     : [];
@@ -926,9 +930,9 @@ function Editor({
                   (session.ended ? session.updated : now) -
                     (session.runStarted ?? session.started),
                 ),
-                ...(session.attention
+                ...(attention
                   ? {
-                      "Needs attention": session.attention,
+                      "Needs attention": attention,
                       Since: session.attentionSince
                         ? date(session.attentionSince)
                         : null,
@@ -942,15 +946,14 @@ function Editor({
                 "Cache reads": session.cacheReadTokens?.toLocaleString(),
                 "Latest request": session.contextTokens?.toLocaleString(),
                 "Context window": session.contextWindow?.toLocaleString(),
-                "Latest request / window estimate":
-                  session.contextTokens != null &&
-                  session.contextWindow &&
-                  session.contextWindow > 0
-                    ? new Intl.NumberFormat("en-AU", {
-                        style: "percent",
-                        maximumFractionDigits: 1,
-                      }).format(session.contextTokens / session.contextWindow)
-                    : null,
+                ...(session.contextTokens != null && session.contextWindow
+                  ? {
+                      "Latest request / window estimate": new Intl.NumberFormat(
+                        "en-AU",
+                        { style: "percent", maximumFractionDigits: 1 },
+                      ).format(session.contextTokens / session.contextWindow),
+                    }
+                  : {}),
               }).map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>

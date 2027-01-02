@@ -15,6 +15,7 @@ import { useStudioClock } from "./studioClock";
 import { useState, useMemo, useRef, useLayoutEffect } from "react";
 import Orbs from "./Orbs";
 import { identity } from "./sessionModel";
+import { currentAttention } from "./presence";
 import Synapses from "./Synapses";
 
 import {
@@ -134,7 +135,17 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
     path,
   );
   const portrait = width < height;
-  const attention = channels
+  const now = Math.floor(playhead + delay);
+  const liveChannels = useMemo(
+    () =>
+      channels.map((channel) =>
+        currentAttention(channel.s, now) === channel.s.attention
+          ? channel
+          : { ...channel, s: { ...channel.s, attention: null } },
+      ),
+    [channels, now],
+  );
+  const attention = liveChannels
     .filter(({ s }) => s.attention)
     .sort(
       (a, b) =>
@@ -240,7 +251,7 @@ export default function Chart({ state, path, open, immersive = false }: Props) {
           (immersive ? height : baseline - amplitude) -
             Math.max(74, height * 0.105),
         )}
-        channels={channels}
+        channels={liveChannels}
         playhead={playhead}
         open={open}
       />

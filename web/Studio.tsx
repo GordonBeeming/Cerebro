@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo, useRef } from "react";
+import { currentAttention, isQuiet } from "./presence";
 import {
   Plus,
   Copy,
@@ -292,9 +293,9 @@ export default function Studio() {
         <small>
           {b.ended
             ? "Ended"
-            : b.alert
+            : currentAttention(s, data.now)
               ? "Attention"
-              : b.since >= 60
+              : isQuiet(s, data.now)
                 ? "Idle"
                 : b.age >= 3600
                   ? +(b.age / 3600).toFixed(1) + " h"
@@ -829,9 +830,9 @@ export default function Studio() {
                       emerges. Children inherit the parent’s agent and source.
                     </p>
                     <p>
-                      After 60 quiet seconds the session retires. An attention
-                      request keeps it visible. An ended session leaves the
-                      field.
+                      After 60 quiet seconds the session retires. A request for
+                      your input expires after five minutes. An ended session
+                      leaves the field.
                     </p>
                     {stages.map((stage) => (
                       <small key={stage} style={{ color: stageColor[stage] }}>

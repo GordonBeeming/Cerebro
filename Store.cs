@@ -342,12 +342,14 @@ sealed class Store(CerebroDbContext db)
             "Blocked" => "Blocked",
             "WaitingOnOthers" => "Waiting on others",
             "ReadyToMerge" => "Ready to merge",
+            "Stop" when priorAttention == "Waiting on you" => null,
             "UserPromptSubmit" or "PreInvocation" or "PostToolUse" or "SessionEnd" or
             "SessionStart" or "Resumed" or "Resume" => null,
             _ => priorAttention,
         };
         long? attentionSince = attention == null ? null
-            : attention == priorAttention && s.AttentionSince is long since ? since : now;
+            : attention == priorAttention && c.Event is not ("PermissionRequest" or "WaitingOnYou")
+                && s.AttentionSince is long since ? since : now;
         s.Tokens = total;
         s.Started = Math.Min(s.Started, c.Started ?? now);
         s.Measured |= c.Tokens.HasValue;

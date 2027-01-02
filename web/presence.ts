@@ -73,11 +73,24 @@ export function progress(life: Lifetime, time: number) {
 }
 
 export const idleAfter = 60;
-export function isQuiet(
-  session: { updated: number; attention: string | null },
-  now: number,
-) {
-  return !session.attention && now - session.updated >= idleAfter;
+const waitingForInputLimit = 5 * 60;
+type AttentionState = {
+  updated: number;
+  attention: string | null;
+  attentionSince?: number | null;
+};
+
+export function currentAttention(session: AttentionState, now: number) {
+  if (
+    session.attention === "Waiting on you" &&
+    now - (session.attentionSince ?? session.updated) >= waitingForInputLimit
+  )
+    return null;
+  return session.attention;
+}
+
+export function isQuiet(session: AttentionState, now: number) {
+  return !currentAttention(session, now) && now - session.updated >= idleAfter;
 }
 
 // Follow a small arc relative to the knot's own position. Session identity
@@ -96,7 +109,7 @@ export function visibleFamily<
   T extends {
     id: string;
     parent?: string;
-    s: { updated: number; attention: string | null };
+    s: AttentionState;
   },
 >(all: T[], now: number) {
   const lookup = new Map(all.map((item) => [item.id, item]));

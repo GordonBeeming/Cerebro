@@ -25,6 +25,7 @@ import {
 import { nameOf } from "./data";
 import { delay } from "./playback";
 import {
+  currentAttention,
   isQuiet,
   visibleFamily,
   idleAfter,
@@ -438,7 +439,13 @@ export default function Orbs({
         if (!life || reduced.matches) {
           memory.delete(id);
           motion.delete(id);
-        } else row.life = life;
+        } else {
+          const { s } = row.item;
+          const attention = currentAttention(s, now);
+          if (attention !== s.attention)
+            row.item = { ...row.item, s: { ...s, attention } };
+          row.life = life;
+        }
       }
       const items = Array.from(memory.values(), (row) => row.item);
       const retiringSignature = JSON.stringify(items.map((item) => item.id));
@@ -734,7 +741,7 @@ export default function Orbs({
                 s.model,
                 s.parentId ? "subagent" : "session",
                 s.session,
-                s.attention,
+                currentAttention(s, second),
                 rate == null
                   ? "Rate unavailable"
                   : rate.toFixed(1) +
@@ -961,8 +968,12 @@ function HoverSummary({
             <dd>{durationText(playhead + delay - s.started)}</dd>
           </>
         )}
-        <dt>Context estimate</dt>
-        <dd>{pct == null ? "Unavailable" : (pct * 100).toFixed(1) + "%"}</dd>
+        {pct != null && (
+          <>
+            <dt>Context estimate</dt>
+            <dd>{(pct * 100).toFixed(1)}%</dd>
+          </>
+        )}
         {s.contextTokens != null && (
           <>
             <dt>
