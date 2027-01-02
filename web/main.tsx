@@ -420,7 +420,10 @@ function App() {
                 .filter((s) =>
                   matches(
                     sessionSummary(data, s),
-                    ...Object.values(s),
+                    ...Object.values({
+                      ...s,
+                      attention: currentAttention(s, now),
+                    }),
                     ...(sessionTickets.get(s) ?? []).map(
                       (id) => `CB-${id} ${ticketTitles.get(id) ?? ""}`,
                     ),
@@ -943,15 +946,14 @@ function Editor({
                 "Cache reads": session.cacheReadTokens?.toLocaleString(),
                 "Latest request": session.contextTokens?.toLocaleString(),
                 "Context window": session.contextWindow?.toLocaleString(),
-                "Latest request / window estimate":
-                  session.contextTokens != null &&
-                  session.contextWindow &&
-                  session.contextWindow > 0
-                    ? new Intl.NumberFormat("en-AU", {
-                        style: "percent",
-                        maximumFractionDigits: 1,
-                      }).format(session.contextTokens / session.contextWindow)
-                    : null,
+                ...(session.contextTokens != null && session.contextWindow
+                  ? {
+                      "Latest request / window estimate": new Intl.NumberFormat(
+                        "en-AU",
+                        { style: "percent", maximumFractionDigits: 1 },
+                      ).format(session.contextTokens / session.contextWindow),
+                    }
+                  : {}),
               }).map(([k, v]) => (
                 <div key={k}>
                   <dt>{k}</dt>
