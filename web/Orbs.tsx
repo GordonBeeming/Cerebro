@@ -961,8 +961,12 @@ function HoverSummary({
             <dd>{durationText(playhead + delay - s.started)}</dd>
           </>
         )}
-        <dt>Context estimate</dt>
-        <dd>{pct == null ? "Unavailable" : (pct * 100).toFixed(1) + "%"}</dd>
+        {pct != null && (
+          <>
+            <dt>Context estimate</dt>
+            <dd>{(pct * 100).toFixed(1)}%</dd>
+          </>
+        )}
         {s.contextTokens != null && (
           <>
             <dt>

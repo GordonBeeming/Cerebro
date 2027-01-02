@@ -431,12 +431,18 @@ test("SQL Server, workflow inheritance, real SignalR, local hook and incremental
   const since = (await cloudSession()).attentionSince;
   assert(Number.isInteger(since));
   await until(() => Math.floor(Date.now() / 1000) > since);
-  for (const event of ["WaitingOnYou", "Usage", "PermissionRequest"]) {
-    await post({ ...cloud, event });
-    const session = await cloudSession();
-    assert.equal(session.attention, "Waiting on you");
-    assert.equal(session.attentionSince, since);
-  }
+  await post({ ...cloud, event: "Usage" });
+  assert.equal((await cloudSession()).attentionSince, since);
+  await post({ ...cloud, event: "PermissionRequest" });
+  const renewed = await cloudSession();
+  assert.equal(renewed.attention, "Waiting on you");
+  assert(renewed.attentionSince > since);
+  await post({ ...cloud, event: "WaitingOnYou" });
+  assert.equal((await cloudSession()).attention, "Waiting on you");
+  await post({ ...cloud, event: "Stop" });
+  assert.equal((await cloudSession()).attention, null);
+  await post({ ...cloud, event: "Usage" });
+  assert.equal((await cloudSession()).attention, null);
   for (const [event, attention] of [
     ["Blocked", "Blocked"],
     ["WaitingOnOthers", "Waiting on others"],

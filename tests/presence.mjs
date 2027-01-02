@@ -97,7 +97,11 @@ test("quiet sessions retire after a minute, return on a report and stay visible 
   assert(!isQuiet(s, 159.99));
   assert(isQuiet(s, 160));
   assert(!isQuiet({ ...s, updated: 161 }, 161));
-  assert(!isQuiet({ ...s, attention: "Waiting on you" }, 500));
+  const waiting = { ...s, attention: "Waiting on you", attentionSince: 100 };
+  assert(!isQuiet(waiting, 399));
+  assert(isQuiet(waiting, 400));
+  assert(isQuiet({ ...waiting, updated: 390 }, 450));
+  assert(!isQuiet({ ...waiting, attention: "Blocked" }, 500));
 });
 test("pulse responds only to active delivery tickets and its speed is capped", async () => {
   const { ticketPulse } = await import("../web/sessionModel.ts");
@@ -254,7 +258,8 @@ test("active children and attention preserve their ancestry only", async () => {
   );
   assert.deepEqual(visibleFamily(all, 150), []);
   all[2].s.attention = "Waiting on you";
-  assert.equal(visibleFamily(all, 999).length, 3);
+  assert.equal(visibleFamily(all, 389).length, 3);
+  assert.deepEqual(visibleFamily(all, 390), []);
 });
 test("a confirmed close during drift continues from its current size", () => {
   const active = updateLife(undefined, 0, true, false, 0);
